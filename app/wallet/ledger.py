@@ -27,3 +27,20 @@ def compute_balances(entries):
         held += held_sign * amount
 
     return available, held
+
+class InsufficientFunds(Exception):
+    """Raised when the available balance cannot cover a hold."""
+
+
+def hold(entries, amount):
+    """Reserve money for a payment.
+
+    Returns the new HOLD ledger entry, or raises InsufficientFunds
+    if the available balance is less than the amount.
+    """
+    available, _ = compute_balances(entries)
+
+    if available < amount:
+        raise InsufficientFunds(f"available {available} is less than {amount}")
+
+    return ("HOLD", amount)
