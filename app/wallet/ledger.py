@@ -44,3 +44,8 @@ def hold(entries, amount):
         raise InsufficientFunds(f"available {available} is less than {amount}")
 
     return ("HOLD", amount)
+
+
+def release(entries, amount):
+        """Return held money to the available balance (for example, a failed payment)."""
+        return ("RELEASE", amount)
