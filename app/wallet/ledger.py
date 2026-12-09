@@ -12,6 +12,14 @@ EFFECTS = {
 }
 
 
+class InsufficientFunds(Exception):
+    """Raised when the available balance cannot cover a hold."""
+
+
+class InsufficientHeld(Exception):
+    """Raised when a release is bigger than the held balance."""
+
+
 def compute_balances(entries):
     """Return (available, held) computed from ledger entries.
 
@@ -27,9 +35,6 @@ def compute_balances(entries):
         held += held_sign * amount
 
     return available, held
-
-class InsufficientFunds(Exception):
-    """Raised when the available balance cannot cover a hold."""
 
 
 def hold(entries, amount):
@@ -47,5 +52,13 @@ def hold(entries, amount):
 
 
 def release(entries, amount):
-        """Return held money to the available balance (for example, a failed payment)."""
-        return ("RELEASE", amount)
+    """Return held money to the available balance (for example, a failed payment).
+
+    Raises InsufficientHeld if the amount is more than the held balance.
+    """
+    _, held = compute_balances(entries)
+
+    if held < amount:
+        raise InsufficientHeld(f"held {held} is less than {amount}")
+
+    return ("RELEASE", amount)
