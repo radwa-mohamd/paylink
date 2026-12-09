@@ -62,3 +62,22 @@ def release(entries, amount):
         raise InsufficientHeld(f"held {held} is less than {amount}")
 
     return ("RELEASE", amount)
+
+
+
+def charge(entries, amount):
+    """Turn held money into a final charge (the biller confirmed the payment).
+
+    Raises InsufficientHeld if the amount is more than the held balance.
+    """
+    _, held = compute_balances(entries)
+
+    if held < amount:
+        raise InsufficientHeld(f"held {held} is less than {amount}")
+
+    return ("CHARGE", amount)
+
+
+def refund(entries, amount):
+    """Return money to the available balance after a completed payment."""
+    return ("REFUND", amount)
