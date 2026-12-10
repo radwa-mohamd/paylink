@@ -7,6 +7,22 @@ on:
 jobs:
   build-lint-test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: paylink
+          POSTGRES_PASSWORD: paylink_dev
+          POSTGRES_DB: paylink
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U paylink -d paylink"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://paylink:paylink_dev@localhost:5432/paylink
     steps:
       - uses: actions/checkout@v4
 
@@ -20,6 +36,9 @@ jobs:
 
       - name: Lint
         run: ruff check .
+
+      - name: Create tables
+        run: alembic upgrade head
 
       - name: Test with coverage
         run: pytest --cov=app --cov-report=term-missing --cov-report=xml
