@@ -1,6 +1,6 @@
 from sqlalchemy import text
 
-from app.wallet.ledger import compute_balances
+from app.wallet.ledger import compute_balances, hold
 
 
 def create_wallet(db, name, phone):
@@ -33,8 +33,7 @@ def add_entry(db, wallet_id, entry_type, amount):
     )
 
 
-def get_balances(db, wallet_id):
-    """Read the wallet's ledger entries and compute (available, held)."""
+def _read_entries(db, wallet_id):
     rows = db.execute(
         text(
             "SELECT entry_type, amount FROM ledger_entries "
@@ -42,5 +41,25 @@ def get_balances(db, wallet_id):
         ),
         {"wallet_id": wallet_id},
     ).all()
+    return [(row.entry_type, row.amount) for row in rows]
 
-    return compute_balances([(row.entry_type, row.amount) for row in rows])
+
+def get_balances(db, wallet_id):
+    """Read the wallet's ledger entries and compute (available, held)."""
+    return compute_balances(_read_entries(db, wallet_id))
+
+
+def hold_funds(db, wallet_id, amount):
+    """Hold money for a payment, safely when two requests arrive together.
+
+    The wallet row is locked first (FOR UPDATE), so a second request waits
+    until the first one commits and then sees the new balance.
+    Raises InsufficientFunds if the available balance is not enough.
+    The caller decides when to commit, which also releases the lock.
+    """
+    db.execute(
+        text("SELECT wallet_id FROM wallets WHERE wallet_id = :wallet_id FOR UPDATE"),
+        {"wallet_id": wallet_id},
+    )
+    entry_type, entry_amount = hold(_read_entries(db, wallet_id), amount)
+    add_entry(db, wallet_id, entry_type, entry_amount)
