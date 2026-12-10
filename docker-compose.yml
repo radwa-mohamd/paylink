@@ -1,32 +1,60 @@
-services:
-  db:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_USER: paylink
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-paylink_dev}
-      POSTGRES_DB: paylink
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U paylink -d paylink"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
+name: CI
 
-  app:
-    build: .
-    ports:
-      - "8000:8000"
-    environment:
-      DATABASE_URL: postgresql://paylink:${POSTGRES_PASSWORD:-paylink_dev}@db:5432/paylink
-    depends_on:
-      db:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
+on:
+  push:
+  pull_request:
 
-volumes:
-  pgdata:
+jobs:
+  build-lint-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: paylink
+          POSTGRES_PASSWORD: paylink_dev
+          POSTGRES_DB: paylink
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U paylink -d paylink"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://paylink:paylink_dev@localhost:5432/paylink
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Create tables
+        run: alembic upgrade head
+
+      - name: Test with coverage
+        run: pytest --cov=app --cov-report=term-missing --cov-report=xml
+
+      - name: Build Docker image
+        run: docker build -t paylink-app:${{ github.sha }} .
+
+  compose-smoke-test:
+    runs-on: ubuntu-latest
+    needs: build-lint-test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start stack
+        run: docker compose up -d --build --wait
+      - name: Health check
+        run: curl --fail http://localhost:8000/health
+      - name: Stop stack
+        if: always()
+        run: docker compose down -v
