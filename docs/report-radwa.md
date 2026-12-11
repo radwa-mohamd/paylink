@@ -10,7 +10,7 @@
 
 ## Tests
 
-- 18 automated tests (see CI for coverage).
+- 27 automated tests, 90% coverage on the code of this part (see CI for the pipeline report).
 - TDD evidence (failing test first, then code, then refactor): ledger balances, fees, hold with row lock.
 - Hard case 4 (two simultaneous payments, balance covers one): `tests/test_hold_concurrency.py`.
 - Hard case 8 (new biller added with data only): `test_new_biller_appears_in_the_catalog_without_changing_other_modules`.
