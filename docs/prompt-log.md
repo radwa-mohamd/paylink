@@ -82,6 +82,17 @@ Be honest: rejected or fixed answers earn marks when you explain why.
 - **Summary of answer:** 10 FastAPI endpoints with raw SQL and tests, including the new-biller test for hard case 8.
 - **Verdict:** Fixed: ruff found two unused imports because the include_router lines were missing in main.py. Also the endpoints were written together with their tests, not test first. We document that honestly: our TDD evidence is the ledger, the fees and the hold lock.
 
+### Entry 9
+
+- **Date:** 2026-12-11
+- **Author:** Radwa
+- **Stage:** Code (catalog, fees, commission)
+- **Tool and model:** Claude (write the model name shown in the app)
+- **Prompt:**
+  > Read services and fees from the database, add seed data for the billers, and the agent commission.
+- **Summary of answer:** A repository that builds the fee strategy from the fee_rules table, a seed script that can run twice, a fee quote endpoint and a commission function, with tests.
+- **Verdict:** Accepted after running everything: ruff and 35 tests pass. Written together with the tests (not test first), so it is not counted in our TDD evidence. I also noticed my "part is finished" claim was wrong: the commission was missing from my part.
+
 ## Member 2 - Habiba
 
 ### Entry 1

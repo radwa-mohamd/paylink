@@ -1,11 +1,13 @@
+from datetime import date
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.catalog.repository import get_service, quote_fee
 from app.database import get_db
 
 router = APIRouter(tags=["biller catalog"])
@@ -186,4 +188,30 @@ def edit_service(service_id: int, body: ServiceUpdate, db: Session = Depends(get
         "min_amount": str(row.min_amount),
         "max_amount": str(row.max_amount),
         "is_active": row.is_active,
+    }
+
+@router.get("/services/{service_id}/fee")
+def fee_quote(
+    service_id: int,
+    amount: Decimal = Query(gt=0),
+    db: Session = Depends(get_db),
+):
+    """Show the fee and the total before paying (uses the promotion if it is running)."""
+    service = get_service(db, service_id)
+    if service is None or not service.is_active:
+        raise HTTPException(status_code=404, detail="Service not found")
+    if amount < service.min_amount or amount > service.max_amount:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Amount must be between {service.min_amount} and {service.max_amount}",
+        )
+    try:
+        fee = quote_fee(db, service_id, amount, date.today())
+    except LookupError:
+        raise HTTPException(status_code=404, detail="No fee rule for this service")
+    return {
+        "service_id": service_id,
+        "amount": str(amount),
+        "fee": str(fee),
+        "total": str(amount + fee),
     }

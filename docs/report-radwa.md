@@ -7,10 +7,12 @@
 - Wallet operations: hold (rejected when funds are not enough), release, charge, refund, with a row lock (FOR UPDATE) so two simultaneous holds cannot overdraw.
 - Fees: Strategy pattern (fixed, percentage, tiered) plus the promotion rule.
 - 10 REST endpoints: register, upgrade, balance, transactions, top-up, list billers, add/edit biller, add/edit service.
+- Agent commission: 40% of the service fee (`app/fees/commission.py`).
+- Fees and services are read from the database (`app/catalog/repository.py`), with seed data for 4 billers (`app/catalog/seed.py`) and a fee quote endpoint (`GET /services/{id}/fee`).
 
 ## Tests
 
-- 27 automated tests, 90% coverage on the code of this part (see CI for the pipeline report).
+- 35 automated tests, all passing in CI.
 - TDD evidence (failing test first, then code, then refactor): ledger balances, fees, hold with row lock.
 - Hard case 4 (two simultaneous payments, balance covers one): `tests/test_hold_concurrency.py`.
 - Hard case 8 (new biller added with data only): `test_new_biller_appears_in_the_catalog_without_changing_other_modules`.
