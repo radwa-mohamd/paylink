@@ -49,6 +49,39 @@ Be honest: rejected or fixed answers earn marks when you explain why.
 - **Summary of answer:** 9 classes and 3 enumerations. The wallet has no stored balance; getAvailableBalance() and getHeldBalance() compute it from ledger entries.
 - **Verdict:** Accepted: I rendered it in mermaid.live and checked it against the ER diagram.
 
+### Entry 5
+
+- **Date:** 2026-12-11
+- **Author:** Radwa
+- **Stage:** Code (wallet ledger)
+- **Tool and model:** Claude (write the model name shown in the app)
+- **Prompt:**
+  > Help me write the release function with TDD (test first).
+- **Summary of answer:** The first `release` returned a RELEASE entry without checking the held balance.
+- **Verdict:** Fixed: a release bigger than the held amount would make the held balance negative. We wrote a failing test first, then added the InsufficientHeld check. Same check added for charge.
+
+### Entry 6
+
+- **Date:** 2026-12-11
+- **Author:** Radwa
+- **Stage:** Pipeline (CI)
+- **Tool and model:** Claude (write the model name shown in the app)
+- **Prompt:**
+  > The new wallet tests use PostgreSQL. Will the CI work?
+- **Summary of answer:** The AI said the CI had no database and proposed a postgres service and an `alembic upgrade head` step.
+- **Verdict:** Accepted after a mistake of mine: I pasted the workflow into docker-compose.yml instead of ci.yml. I found it with `git diff`, restored the compose file from main and fixed ci.yml. The pipeline is green.
+
+### Entry 7
+
+- **Date:** 2026-12-11
+- **Author:** Radwa
+- **Stage:** Code (endpoints)
+- **Tool and model:** Claude (write the model name shown in the app)
+- **Prompt:**
+  > Write the accounts, wallet and biller catalog endpoints.
+- **Summary of answer:** 10 FastAPI endpoints with raw SQL and tests, including the new-biller test for hard case 8.
+- **Verdict:** Fixed: ruff found two unused imports because the include_router lines were missing in main.py. Also the endpoints were written together with their tests, not test first. We document that honestly: our TDD evidence is the ledger, the fees and the hold lock.
+
 ## Member 2 - Habiba
 
 ### Entry 1
@@ -103,41 +136,43 @@ Be honest: rejected or fixed answers earn marks when you explain why.
 ## Member 3 - Jana
 
 ## Entry 1
+
 - **Date:** 2026-11-24
 - **Author:** Jana
 - **Stage:** Requirements (part-3.md: Biller Integration and Reconciliation)
 - **Tool and model:** Claude (sonnet 5.5)
 - **Prompt:**
 
- >Role: senior requirements analyst. Context: I own the Biller Integration and Reconciliation modules of PayLink (brief attached; billers ElectroCo, AquaCo, TopUpNet, NetCo). Task: write user stories with Given/When/Then acceptance criteria, measurable non-functional requirements, and a list of ambiguities with a proposed decision for each. Constraints: use only the rules in the brief; respect the payment life cycle in section 2.5; use Must/Should/Could priorities. Output: markdown tables.
+> Role: senior requirements analyst. Context: I own the Biller Integration and Reconciliation modules of PayLink (brief attached; billers ElectroCo, AquaCo, TopUpNet, NetCo). Task: write user stories with Given/When/Then acceptance criteria, measurable non-functional requirements, and a list of ambiguities with a proposed decision for each. Constraints: use only the rules in the brief; respect the payment life cycle in section 2.5; use Must/Should/Could priorities. Output: markdown tables.
 
 - **Summary of answer:** 13 Biller Integration stories, 7 Reconciliation stories, 6 NFRs and 5 ambiguities with decisions.
-- **Verdict:** Fixed. (1) US-BI-4 made an AquaCo overpayment Rejected, but section 2.5 allows Rejected only for a failed fraud check or insufficient funds; changed to  Failed. (2) NFR-RC-2 (100,000 rows in 60 s) was invented, because the brief gives no file size or time; replaced with a target the team can justify.
+- **Verdict:** Fixed. (1) US-BI-4 made an AquaCo overpayment Rejected, but section 2.5 allows Rejected only for a failed fraud check or insufficient funds; changed to Failed. (2) NFR-RC-2 (100,000 rows in 60 s) was invented, because the brief gives no file size or time; replaced with a target the team can justify.
 
 ## Entry 2
+
 - **Date:** 2026-11-24
 - **Author:** Jana
 - **Stage:** Design (sequence, state and class diagrams)
 - **Tool and model:** Claude (sonnet 5.5)
 - **Prompt:**
 
- > Write Mermaid diagrams for PayLink: a sequence diagram for "pay a bill", a sequence diagram for "refund a failed payment", the payment state diagram, and a class diagram for Biller Integration and Reconciliation. Use only the transitions in section 2.5 of the brief and keep names consistent across the diagrams.
+> Write Mermaid diagrams for PayLink: a sequence diagram for "pay a bill", a sequence diagram for "refund a failed payment", the payment state diagram, and a class diagram for Biller Integration and Reconciliation. Use only the transitions in section 2.5 of the brief and keep names consistent across the diagrams.
 
 - **Summary of answer:** Four Mermaid files. Payment Processing orchestrates; an Unknown payment becomes Failed first and is only then refunded.
 - **Verdict:** Accepted after checking: the state diagram matches the table in section 2.5. Rendering result: (fill in after trying mermaid.live).
 
 ## Entry 3
+
 - **Date:** 2026-11-24
 - **Author:** Jana
 - **Stage:** Design (use-case and ER diagrams)
 - **Tool and model:** Claude (sonnet 5.5)
 - **Prompt:**
 
- > Write a Mermaid use-case diagram (as a flowchart) and a Mermaid ER diagram for Biller Integration and Reconciliation only. Actors: Customer, Support Employee, Admin, Scheduler, Biller. Tables I own: settlement file, settlement row, reconciliation report, reconciliation difference, callback log, retry attempt; show payment and biller as id-only stubs. Money columns must be exact decimals. Do not add states or tables outside my modules.
+> Write a Mermaid use-case diagram (as a flowchart) and a Mermaid ER diagram for Biller Integration and Reconciliation only. Actors: Customer, Support Employee, Admin, Scheduler, Biller. Tables I own: settlement file, settlement row, reconciliation report, reconciliation difference, callback log, retry attempt; show payment and biller as id-only stubs. Money columns must be exact decimals. Do not add states or tables outside my modules.
 
 - **Summary of answer:** 12 use cases in two boundaries; 8 entities (6 owned, 2 stubs) with nullable payment links for references PayLink does not know.
-Verdict: Pending: render both in mermaid.live, compare the stubs with Radwa's and Habiba's tables, then write Accepted or Fixed here with the reason.
-
+  Verdict: Pending: render both in mermaid.live, compare the stubs with Radwa's and Habiba's tables, then write Accepted or Fixed here with the reason.
 
 ## Member 4 - Nourhan
 
@@ -146,7 +181,7 @@ Verdict: Pending: render both in mermaid.live, compare the stubs with Radwa's an
 - **Date:** 2026-11-24
 - **Author:** Nourhan
 - **Stage:** Requirements
-- **Tool and model:** Claude 
+- **Tool and model:** Claude
 - **Prompt:**
   > Role: business analyst. Context: PayLink bill-payment backend; my part covers notifications, support and administration (FR-20 to FR-25 and FR-28 in the brief). Task: write user stories for these requirements. Constraints: "As a / I want / so that" format; 2 to 4 Given/When/Then acceptance criteria per story, including failure cases; keep the Must/Should/Could priorities of the brief; do not add features that are not in the brief. Output: Markdown grouped by FR, with IDs of the form `US-<FR>-<letter>`.
 - **Summary of answer:** 13 user stories grouped by FR, each with 2 to 4 acceptance criteria, covering the notification retry rule and the audit log rules.
@@ -168,7 +203,7 @@ Verdict: Pending: render both in mermaid.live, compare the stubs with Radwa's an
 - **Date:** 2026-11-24
 - **Author:** Nourhan
 - **Stage:** DevOps foundation
-- **Tool and model:** Claude 
+- **Tool and model:** Claude
 - **Prompt:**
   > Role: DevOps engineer. Context: Python FastAPI application with a PostgreSQL database, built with GitHub Actions. Task: create a Dockerfile, a docker-compose.yml and a CI workflow for an empty application that exposes /health. Constraints: the system starts with `docker compose up`; the application waits for the database; the CI runs lint and tests with coverage, builds the image and checks /health; no secrets are stored in the repository. Output: the files only.
 - **Summary of answer:** A Dockerfile, a compose file with a database health check, and a CI workflow with two jobs. Lint and the test passed in the AI's environment.
