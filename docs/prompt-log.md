@@ -230,3 +230,58 @@ Be honest: rejected or fixed answers earn marks when you explain why.
   > Role: DevOps engineer. Context: the GitHub Actions workflow of PayLink (FastAPI, pytest, ruff, Docker) failed after my push: "CI / build-lint-test (push), failing after 13s" (a screenshot of the failed check was attached). The same code passed on my machine. Task: find the cause of the failure and fix it. Constraints: verify the fix with the package versions that the workflow installs; change as few files as possible. Output: the cause in one sentence and the corrected file.
 - **Summary of answer:** The AI reproduced the error locally. Running `pytest` by name does not add the project folder to the import path, so the test failed with `No module named 'app'`.
 - **Verdict:** Fixed. The pipeline failed on GitHub (job build-lint-test, 13 s) although the same code passed on my machine, so I checked the failed run and sent it to the AI. The cause was that `pytest` run by name does not add the project folder to the import path, while the AI had tested with `python -m pytest`. I applied the fix `pythonpath = ["."]` in pyproject.toml, pushed it, and confirmed that the pipeline passed.
+
+### Entry 6
+
+- **Date:** 2026-12-12
+- **Author:** Nourhan
+- **Stage:** Code (message broker)
+- **Tool and model:** ChatGPT (GPT-6)
+- **Prompt:**
+  > Act as a backend engineer. Review my RabbitMQ implementation in `topology.py` and `publisher.py`, along with `docker-compose.yml`. Verify the exchange and queue configuration, improve message publishing reliability, and ensure the notifications worker is properly integrated.
+- **Summary of answer:** The AI reviewed the broker configuration, improved publisher reliability, and added RabbitMQ and the notifications worker to Docker Compose.
+- **Verdict:** Fixed: the worker was not copied into the Docker image, migrations were not applied, and `payment.unknown` was rejected. I corrected these issues.
+
+### Entry 7
+
+- **Date:** 2026-12-12
+- **Author:** Nourhan
+- **Stage:** Code and testing (migration and API)
+- **Tool and model:** ChatGPT (GPT-6)
+- **Prompt:**
+  > Act as a backend engineer. Review my notifications database migration, worker logs, and FastAPI entry point. Verify the database setup and RabbitMQ connection, and identify any missing API integration.
+- **Summary of answer:** The AI confirmed the notifications table and worker connection, and identified the missing notifications router.
+- **Verdict:** Accepted: I verified the table and worker logs, added the missing router, and rebuilt the application.
+
+### Entry 8
+
+- **Date:** 2026-12-12
+- **Author:** Nourhan
+- **Stage:** Pipeline (Docker and RabbitMQ)
+- **Tool and model:** ChatGPT (GPT-6)
+- **Prompt:**
+  > Act as a DevOps engineer. Review my Docker Compose configuration and troubleshoot the RabbitMQ health check and container startup error. Identify whether the issue is caused by the project configuration or Docker Desktop.
+- **Summary of answer:** The AI identified an unsaved health-check change and suggested updated timeout and retry settings. It also identified a Docker Desktop issue.
+- **Verdict:** Accepted: I saved and verified the health-check settings using `docker compose config` and preserved the database volume.
+
+### Entry 9
+
+- **Date:** 2026-12-12
+- **Author:** Nourhan
+- **Stage:** Integration review (notifications and payments)
+- **Tool and model:** ChatGPT (GPT-6)
+- **Prompt:**
+  > Act as a backend integration reviewer. Inspect my wallet router and search for calls to `publish_payment_event`. Determine whether payment events are properly connected to the notifications message broker and identify any missing integration steps.
+- **Summary of answer:** The AI found that the publishing function was defined but never called, and that the wallet router had no payment endpoint.
+- **Verdict:** Accepted: I confirmed the findings and avoided modifying another member's module. Payment Processing still needs to publish the required events.
+
+### Entry 10
+
+- **Date:** 2026-12-12
+- **Author:** Nourhan
+- **Stage:** Testing (database connection)
+- **Tool and model:** ChatGPT (GPT-6)
+- **Prompt:**
+  > Act as a database engineer. Analyze my PostgreSQL connection outputs from Docker and Windows to identify the cause of the password-authentication failure. Suggest the safest fix without deleting existing database data.
+- **Summary of answer:** The AI identified a difference between database access inside Docker and from Windows and suggested resetting the database user's password.
+- **Verdict:** Accepted: I changed the password without deleting the database or its volume.
