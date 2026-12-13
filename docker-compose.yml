@@ -15,14 +15,29 @@ services:
       timeout: 3s
       retries: 10
 
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   app:
     build: .
+    image: paylink-app
     ports:
       - "8000:8000"
     environment:
       DATABASE_URL: postgresql://paylink:${POSTGRES_PASSWORD:-paylink_dev}@db:5432/paylink
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
     depends_on:
       db:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     healthcheck:
       test:
@@ -35,6 +50,20 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  notifications-worker:
+    build: .
+    image: paylink-app
+    command: ["python", "-m", "workers.notifications_worker"]
+    environment:
+      DATABASE_URL: postgresql://paylink:${POSTGRES_PASSWORD:-paylink_dev}@db:5432/paylink
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+    depends_on:
+      app:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   pgdata:
