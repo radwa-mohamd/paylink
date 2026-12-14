@@ -4,6 +4,10 @@ from decimal import Decimal
 from enum import Enum
 
 
+class InquiryNotSupported(Exception):
+    """The biller has no live bill inquiry (TopUpNet, NetCo)."""
+
+
 class Outcome(str, Enum):
     CONFIRMED = "CONFIRMED"  # biller says paid
     REFUSED = "REFUSED"  # biller says no

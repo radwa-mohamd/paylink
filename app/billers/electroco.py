@@ -27,19 +27,21 @@ class ElectroCoAdapter(BillerAdapter):
                 "/payments",
                 json={"reference": reference, "amount": str(amount)},
             )
-        except httpx.TimeoutException:
+        except httpx.TransportError:  # timeout, connection refused, ...
             return BillerResult(Outcome.NO_ANSWER)
         return self._to_result(response)
 
     def query_status(self, reference: str) -> BillerResult:
         try:
             response = self._client.get(f"/payments/{reference}")
-        except httpx.TimeoutException:
+        except httpx.TransportError:
             return BillerResult(Outcome.NO_ANSWER)
         return self._to_result(response)
 
     @staticmethod
     def _to_result(response: httpx.Response) -> BillerResult:
+        if response.status_code >= 500:  # the biller broke: we do not know what happened
+            return BillerResult(Outcome.NO_ANSWER)
         body = response.json()
         if response.status_code == 200 and body.get("status") == "paid":
             return BillerResult(Outcome.CONFIRMED, biller_reference=body.get("id"))

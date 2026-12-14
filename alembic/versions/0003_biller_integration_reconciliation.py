@@ -54,15 +54,26 @@ def upgrade() -> None:
         sa.Column("callback_id", sa.Integer, primary_key=True),
         sa.Column("biller_id", sa.Integer, sa.ForeignKey("billers.biller_id"), nullable=False),
         sa.Column("payment_id", sa.Integer),
+        sa.Column("reference", sa.String(64)),  # null when the body could not be read
         sa.Column("received_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("is_duplicate", sa.Boolean, nullable=False, server_default=sa.false()),
         sa.Column("signature_valid", sa.Boolean, nullable=False),
         sa.Column("payload", sa.Text, nullable=False),
     )
+    # only one valid first callback per payment reference: the database enforces it
+    op.create_index(
+        "uq_callback_first_per_reference",
+        "callback_logs",
+        ["biller_id", "reference"],
+        unique=True,
+        postgresql_where=sa.text("is_duplicate = false AND signature_valid = true"),
+    )
     op.create_table(
         "retry_attempts",
         sa.Column("retry_id", sa.Integer, primary_key=True),
         sa.Column("payment_id", sa.Integer, nullable=False),  # FK to payments is added when that migration exists
+        sa.Column("reference", sa.String(64), nullable=False),
+        sa.Column("biller_code", sa.String(50), nullable=False),
         sa.Column("attempt_no", sa.Integer, nullable=False),
         sa.Column("scheduled_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("executed_at", sa.DateTime(timezone=True)),
