@@ -1498,26 +1498,27 @@ def test_pg_concurrent_recover_stale_sent_payments_skip_locked():
         stale_ids = [p.payment_id for p in stale_payments]
         all_payment_ids = [*stale_ids, fresh_payment.payment_id]
 
-        scheduled_calls: list[tuple[int, int]] = []
+        scheduled_by_worker: dict[str, list[int]] = {"worker_a": [], "worker_b": []}
         scheduler_lock = threading.Lock()
 
-        def _track_retries(
-            db_sess: Session,
-            payment_id: int,
-            reference: str,
-            biller_code: str,
-            now: datetime,
-        ) -> None:
-            with scheduler_lock:
-                scheduled_calls.append((threading.get_ident(), payment_id))
-            schedule_retries(db_sess, payment_id, reference, biller_code, now)
+        def _make_worker_service(worker_name: str) -> PaymentService:
+            def _track_retries(
+                db_sess: Session,
+                payment_id: int,
+                reference: str,
+                biller_code: str,
+                now: datetime,
+            ) -> None:
+                with scheduler_lock:
+                    scheduled_by_worker[worker_name].append(payment_id)
+                schedule_retries(db_sess, payment_id, reference, biller_code, now)
 
-        service = PaymentService(
-            biller_factory=_FakeBillerFactory({biller_key: _FakeBillerAdapter()}),
-            event_publisher=lambda _: None,
-            retry_scheduler=_track_retries,
-            clock=lambda: recovery_now,
-        )
+            return PaymentService(
+                biller_factory=_FakeBillerFactory({biller_key: _FakeBillerAdapter()}),
+                event_publisher=lambda _: None,
+                retry_scheduler=_track_retries,
+                clock=lambda: recovery_now,
+            )
 
         # Hold uncommitted FOR UPDATE locks on p1 and p2 while Worker A recovers unlocked rows.
         locker = SessionLocal()
@@ -1528,12 +1529,15 @@ def test_pg_concurrent_recover_stale_sent_payments_skip_locked():
         worker_a_out: dict[str, object] = {}
         worker_a_errors: list[Exception] = []
 
-        def run_worker(out: dict[str, object], err_list: list[Exception]) -> None:
+        def run_worker(
+            worker_service: PaymentService,
+            out: dict[str, object],
+            err_list: list[Exception],
+        ) -> None:
             session = SessionLocal()
             committed = False
             try:
-                out["tid"] = threading.get_ident()
-                results, events = service.recover_stale_sent_payments(
+                results, events = worker_service.recover_stale_sent_payments(
                     session, stale_before=cutoff
                 )
                 session.commit()
@@ -1550,7 +1554,10 @@ def test_pg_concurrent_recover_stale_sent_payments_skip_locked():
                     session.rollback()
                 session.close()
 
-        thread_a = threading.Thread(target=run_worker, args=(worker_a_out, worker_a_errors))
+        thread_a = threading.Thread(
+            target=run_worker,
+            args=(_make_worker_service("worker_a"), worker_a_out, worker_a_errors),
+        )
         thread_a.start()
         thread_a.join(timeout=5)
         assert not thread_a.is_alive(), "Worker A blocked instead of skipping locked rows"
@@ -1567,7 +1574,10 @@ def test_pg_concurrent_recover_stale_sent_payments_skip_locked():
 
         worker_b_out: dict[str, object] = {}
         worker_b_errors: list[Exception] = []
-        thread_b = threading.Thread(target=run_worker, args=(worker_b_out, worker_b_errors))
+        thread_b = threading.Thread(
+            target=run_worker,
+            args=(_make_worker_service("worker_b"), worker_b_out, worker_b_errors),
+        )
         thread_b.start()
         thread_b.join(timeout=5)
         assert not thread_b.is_alive(), "Worker B timed out"
@@ -1580,17 +1590,9 @@ def test_pg_concurrent_recover_stale_sent_payments_skip_locked():
         assert set(claimed_a).isdisjoint(set(claimed_b))
         assert set(claimed_a) | set(claimed_b) == set(stale_ids)
 
-        tid_a = worker_a_out["tid"]
-        tid_b = worker_b_out["tid"]
-        assert len(scheduled_calls) == 4
-        assert [pid for tid, pid in scheduled_calls if tid == tid_a] == [
-            p3.payment_id,
-            p4.payment_id,
-        ]
-        assert [pid for tid, pid in scheduled_calls if tid == tid_b] == [
-            p1.payment_id,
-            p2.payment_id,
-        ]
+        assert sum(len(pids) for pids in scheduled_by_worker.values()) == 4
+        assert scheduled_by_worker["worker_a"] == [p3.payment_id, p4.payment_id]
+        assert scheduled_by_worker["worker_b"] == [p1.payment_id, p2.payment_id]
 
         all_events = [*events_a, *events_b]
         assert len(all_events) == 4
