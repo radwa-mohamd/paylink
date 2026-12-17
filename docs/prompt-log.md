@@ -144,6 +144,72 @@ Be honest: rejected or fixed answers earn marks when you explain why.
   now checks that two copies of the same valid request create one payment,
   one hold, and one request to the biller.
 
+### Entry 4 (Phase 2)
+
+- **Date:** 2026-12-10 (local development; committed 2026-12-15 in `ca9008c`, merged 2026-12-16 in PR #25 `a1b9403`)
+- **Author:** Habiba
+- **Stage:** Code & Design Pattern (Payment State Pattern, TDD)
+- **Tool and model:** AI coding assistant (exact model version not recorded in repo)
+- **Prompt (summary):**
+  > Implement the Payment State Pattern in `app/payments/state.py` via TDD (`tests/test_payment_state.py` first) strictly matching `docs/design/payment-state.mmd` and `docs/part-2.md` transitions, keeping state logic independent of SQLAlchemy and FastAPI.
+- **Summary of answer:** Drafted 8 concrete `PaymentStateBehavior` subclasses, `PaymentStateMachine`, and initial unit tests; subsequent code review checked abstraction and edge cases.
+- **Verdict:** Fixed: rejected two issues in the first draft — (1) `PaymentStateBehavior` lacked an abstract method/property so it could be instantiated directly (fixed by adding abstract `@property def state`), and (2) `initial_state or InitiatedState()` relied on truthiness (fixed to explicit `None` check). Added tests for `from_state("Unknown")`, invalid state `ValueError`, `.reason` preservation, and `Completed -> Refunded` rejection (`ca9008c`).
+
+### Entry 5 (Phase 2)
+
+- **Date:** 2026-12-11 (local development; committed 2026-12-15 in `ca9008c`, merged 2026-12-16 in PR #25 `a1b9403`)
+- **Author:** Habiba
+- **Stage:** Code & Design Pattern (Fraud Chain of Responsibility, TDD)
+- **Tool and model:** AI coding assistant (exact model version not recorded in repo)
+- **Prompt (summary):**
+  > Implement Fraud Checks using Chain of Responsibility in `app/payments/fraud.py` via TDD (`tests/test_fraud_chain.py` first), enforcing blocked accounts, `[5, 10000]` single-payment bounds, `BASIC`/`VERIFIED` daily limits from `app/wallet/limits.py`, and the 5-in-60s / 10-minute velocity block.
+- **Summary of answer:** Drafted `BlockedAccountHandler -> SinglePaymentLimitHandler -> DailyLimitHandler -> VelocityHandler` and `FraudCheckRequest` / `FraudCheckResult`, followed by a read-only code review.
+- **Verdict:** Fixed: rejected naive datetime acceptance, separate per-handler `datetime.now()` calls, and unvalidated float/`NaN`/`Infinity` monetary inputs. Added timezone-aware datetime enforcement, single `now` pinning in `FraudHandler.handle`, finite non-negative `Decimal` validation, `.strip().upper()` normalization with allowlisted `account_status` (`ACTIVE`/`BLOCKED`), and constructor validation for `VelocityHandler` (`ca9008c`).
+
+### Entry 6 (Phase 2)
+
+- **Date:** 2026-12-13 (local development; migration `"0005"`→`"0006"` renumbering & commit `b08dab3` on 2026-12-17, merged 2026-12-17 in PR #28 `f23600c`)
+- **Author:** Habiba
+- **Stage:** Database Models, Alembic Migration, & Repository
+- **Tool and model:** AI coding assistant (exact model version not recorded in repo)
+- **Prompt (summary):**
+  > Implement SQLAlchemy 2.0 payment/fraud/audit ORM models, Alembic migration, and caller-owned repository operations (`app/payments/models.py`, `alembic/versions/`, `app/payments/repository.py`) with `tests/test_payment_repository.py`.
+- **Summary of answer:** Created ORM models, migration, and repository functions, then performed a read-only concurrency/compatibility review.
+- **Verdict:** Fixed: (1) renumbered the initial payment migration from revision `"0005"` to `"0006"` (`down_revision = "0005"`) to avoid revision conflicts with `0005_ledger_reference_unique.py` from `origin/feature/wallet-references` (merged into `main` on 2026-12-17 through PR #26, `f1a82ae`, and merged into `feature/payment-processing` in `2896161`). (2) Implemented concurrency-safe repository primitives landed in `b08dab3`: atomic `set_temporary_block` (`ON CONFLICT ... DO UPDATE` never shortening an active block), `for_update: bool = False` locking support on `get_customer_fraud_profile` (called with `for_update=False` in `prepare_payment` after `get_customer_wallet_contact(..., for_update=True)` locks the customer row, and `for_update=True` in block/unblock operations), `SAVEPOINT`-wrapped `reserve_or_get_payment` (`db.begin_nested()`) so duplicate `IntegrityError` never poisons the outer transaction, and `PaymentStateMachine` validation in `record_state_transition`.
+
+### Entry 7 (Phase 2)
+
+- **Date:** 2026-12-14 to 2026-12-15 (local design & reviews; finalized before commit `b08dab3` on 2026-12-17, merged 2026-12-17 in PR #28 `f23600c`)
+- **Author:** Habiba
+- **Stage:** Architecture & PaymentService Design Review
+- **Tool and model:** AI coding assistant (exact model version not recorded in repo)
+- **Prompt (summary):**
+  > Design `PaymentService`, `PaymentOutcomePortAdapter`, and `PaymentQueryPortAdapter` integrating Role 1 wallet functions, Role 3 biller adapters/retries, and Role 4 notification publishing with caller-owned transactions.
+- **Summary of answer:** Proposed multi-step payment orchestration, transactional outbox vs after-commit event hooks, and stale recovery.
+- **Verdict:** Fixed before coding: (1) kept Phase 1 commit (`SentToBiller`) strictly before external biller HTTP calls (`call_biller`) so DB locks are never held across network I/O; (2) selected `_queue_after_commit` (`after_commit`/`after_rollback` session hooks) after comparing it with a transactional outbox, avoiding extra outbox infrastructure unless genuinely needed; (3) documented emitting `payment.failed` with refusal reason on `REFUSED` (`Failed -> Refunded`) pending Role 4 template alignment; (4) standardized `Africa/Cairo` calendar days converted to UTC and guarded `schedule_retries` with `has_retry_attempts`.
+
+### Entry 8 (Phase 2)
+
+- **Date:** 2026-12-16 (local development & hardening; committed 2026-12-17 in `b08dab3`, merged 2026-12-17 in PR #28 `f23600c`)
+- **Author:** Habiba
+- **Stage:** Code & Hardening (PaymentService & Edge Cases)
+- **Tool and model:** AI coding assistant (exact model version not recorded in repo)
+- **Prompt (summary):**
+  > Review and harden `app/payments/service.py` for transaction safety, invalid transitions, adapter failures, input validation, and cross-wallet lock ordering (`tests/test_payment_service.py`).
+- **Summary of answer:** Code reviews flagged pre-wallet validation ordering, `Outcome.ACCEPTED` state checks, adapter parse errors, and two-wallet lock ordering.
+- **Verdict:** Fixed: (1) validated state transitions (including rejecting `Outcome.ACCEPTED` on `Initiated`/`FundsHeld`/`Failed`) *before* calling `charge_funds`/`credit_commission`/`release_funds`; (2) checked adapter availability (`UnknownBiller`) before reservation/hold and mapped `call_biller` errors to `Outcome.NO_ANSWER`; (3) scoped `inquire_bill` to map `ET.ParseError`, `JSONDecodeError`, `InvalidOperation`, `KeyError`, and `TypeError` to `ServiceUnavailableError` without masking programming bugs; (4) added `_lock_wallets_in_order` (ascending `wallet_id` `FOR UPDATE`) to prevent customer/agent wallet AB-BA deadlocks; (5) stripped and bounded `account_ref` (`<= 100` chars) and validated 2-decimal amounts (`b08dab3`).
+
+### Entry 9 (Phase 2)
+
+- **Date:** 2026-12-17 (PostgreSQL integration tests committed 2026-12-17 in `b08dab3`; CI fix committed 2026-12-17 in `1313819`, merged 2026-12-17 in PR #28 `f23600c`)
+- **Author:** Habiba
+- **Stage:** Testing & CI Fix (PostgreSQL Concurrency & SQLite Warnings)
+- **Tool and model:** AI coding assistant (exact model version not recorded in repo)
+- **Prompt (summary):**
+  > Build real PostgreSQL integration & concurrency tests (`tests/test_payment_postgres_integration.py`) covering concurrent idempotency, `SAVEPOINT` races, wallet overspending, duplicate callbacks, `FOR UPDATE SKIP LOCKED`, and commit/rollback hooks; diagnose and fix CI flakiness and SQLite test deprecation warnings.
+- **Summary of answer:** Implemented 14 PostgreSQL integration tests and identified both a CI thread-ID reuse failure and 87 SQLite `date`/`datetime` adapter deprecation warnings.
+- **Verdict:** Fixed: (1) rejected `threading.get_ident()` worker tracking in `test_pg_concurrent_recover_stale_sent_payments_skip_locked` (which failed on CI when an exited thread's OS ID was reused) and replaced it with separate per-worker scheduler closures (`1313819`); (2) fixed all 87 SQLite deprecation warnings cleanly via ISO adaptation in `_DecimalCompatCursor._adapt_params` and `sa.bindparam("at", type_=sa.DateTime(timezone=True))` in `test_payment_repository.py` rather than suppressing warnings.
+
 ## Member 3 - Jana
 
 ## Entry 1
