@@ -48,4 +48,8 @@
 
 ## Lessons about AI
 
-**TODO:** write where the AI helped and where it failed, with numbers from your prompt log.
+AI helped me with implementation, debugging, and integration. In Entry 6, it reviewed the RabbitMQ configuration and improved message publishing. In Entry 7, it identified the missing notifications router. In Entry 8, it helped troubleshoot the RabbitMQ health check, and in Entry 9, it identified that `publish_payment_event` was defined but not called by the payment module.
+
+However, some suggestions required further verification. I checked the actual Docker configuration, fixed issues that were not covered by the initial review, and tested database connectivity before applying the suggested fix (Entries 6, 8, and 10).
+
+**My main lesson:** AI saved time and helped identify issues, but its suggestions were not always complete. I had to review the code, run tests, inspect logs, and verify the results before accepting its recommendations.
