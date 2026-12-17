@@ -185,6 +185,62 @@ Be honest: rejected or fixed answers earn marks when you explain why.
 - **Summary of answer:** 12 use cases in two boundaries; 8 entities (6 owned, 2 stubs) with nullable payment links for references PayLink does not know.
   Verdict: Pending: render both in mermaid.live, compare the stubs with Radwa's and Habiba's tables, then write Accepted or Fixed here with the reason.
 
+  ### Entry 4
+
+- **Date:** 2026-12-13
+- **Author:** Jana
+- **Stage:** Code (ElectroCo adapter, TDD)
+- **Tool and model:** Claude (sonnet 5.5)
+- **Prompt:**
+  > اه  (Yes. This answered "shall I start with the project structure and the failing test for hard case 2?")
+- **Summary of answer:** A failing test first (ModuleNotFoundError), then the `BillerAdapter` interface, the ElectroCo adapter, an ElectroCo mock server and the migration `0003` with my 6 tables. 3 tests passed on my machine.
+- **Verdict:** Accepted with limits: the tests use a fake transport, so they do not prove a real timeout. The adapter only caught `TimeoutException`; see Entry 5. The API paths (`/bills`, `/payments`) are the AI's choice, not from the brief.
+
+### Entry 5
+
+- **Date:** 2026-12-14
+- **Author:** Jana
+- **Stage:** Code (AquaCo, TopUpNet, callbacks, retries, reconciliation)
+- **Tool and model:** Claude (sonnet 5.5)
+- **Prompt:**
+  > هنعمل شغل الاتنين و التلات يالا  (Let's do Monday's and Tuesday's work.)
+- **Summary of answer:** AquaCo and TopUpNet adapters, the callback endpoint with a signature check, the retries after 1, 5 and 15 minutes, the factory, the settlement-file reconciliation and 6 endpoints, with tests written first. 94 tests passed.
+- **Verdict:** Fixed: (1) the first ElectroCo adapter caught only `TimeoutException`, so a refused connection crashed and an HTTP 500 looked like a refusal (a possible refund of a paid bill); now every transport error and every 5xx is `NO_ANSWER`, with tests. (2) The Phase 1 ER had no `reference` column in `callback_logs`, so a duplicate callback could not be found; I added it and a database rule for one valid first callback per reference. (3) `httpx` was only in `requirements-dev.txt` and the Docker image would not start; I added it to `requirements.txt`. Eight tests failed with 404 until I added the two router lines to `app/main.py` myself.
+
+### Entry 6
+
+- **Date:** 2026-12-15
+- **Author:** Jana
+- **Stage:** Pipeline (CI)
+- **Tool and model:** Claude (sonnet 5.5)
+- **Prompt:**
+  > The CI log of my pull request (pip: "Invalid requirement: 'httpx==0.27.*.'").
+- **Summary of answer:** The AI found a stray dot at the end of the line in `requirements.txt`, which stops `pip install` before the tests start. The tests had passed on my machine only because `httpx` was already installed.
+- **Verdict:** Accepted: the dot was my typing mistake when I added the line by hand. I removed it, the CI turned green (commit 6142b21).
+
+### Entry 7
+
+- **Date:** 2026-12-17
+- **Author:** Jana
+- **Stage:** Code (ElectroCo API v2, change request)
+- **Tool and model:** Claude (sonnet 5.5)
+- **Prompt:**
+  > عايزين نكمل بقيت شغلي بقي يالا نخلص كله المتبقي  (Let's continue my remaining work and finish it all.)
+- **Summary of answer:** ElectroCo v2 (renamed fields, piasters, HMAC-signed requests) written tests first in `app/billers/electroco.py`, and the mock extended. 16 new adapter tests and 4 mock tests.
+- **Verdict:** Accepted with a risk: only four files changed (checked by copying the old repository, adding those four files and running all tests: 224 passed). The v2 contract and signature scheme are the AI's invention, because the brief gives only the general change; if the instructors publish a contract, it must replace ours.
+
+### Entry 8
+
+- **Date:** 2026-12-17
+- **Author:** Jana
+- **Stage:** Code (event-driven reconciliation and retries)
+- **Tool and model:** Claude (sonnet 5.5)
+- **Prompt:**
+  > Same prompt as Entry 7 (the answer covered both parts).
+- **Summary of answer:** A `reconciliation-worker` that consumes `payment.unknown` and plans the retries, a `biller.outcome` event for Payment Processing, the mock billers and the worker in `docker-compose.yml`, two ADRs, a pattern note and this report.
+- **Verdict:** Fixed: a test with a real RabbitMQ showed that the outcome queue was created only at the first publish, so a consumer that started earlier got "no queue"; the worker now declares it at start. A unit test showed that an event without `event_type` was silently acknowledged; it is now rejected. Accepted, but needs agreement: Payment Processing must put `reference` and `biller_code` in the `payment.unknown` event and read the queue `payments.biller-outcomes`.
+
+
 ## Member 4 - Nourhan
 
 ### Entry 1
