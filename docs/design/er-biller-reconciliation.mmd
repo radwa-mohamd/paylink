@@ -49,6 +49,7 @@ erDiagram
         bigint id PK
         bigint biller_id FK
         bigint payment_id FK "nullable"
+        varchar reference "nullable; one valid first callback per biller and reference"
         timestamp received_at
         boolean is_duplicate
         boolean signature_valid
@@ -57,6 +58,8 @@ erDiagram
     retry_attempt {
         bigint id PK
         bigint payment_id FK
+        varchar reference
+        varchar biller_code
         int attempt_no
         timestamp scheduled_at
         timestamp executed_at "nullable"

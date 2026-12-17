@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import text
 
 from app.billers.base import Outcome
+from app.billers.factory import UnknownBiller
 
 
 def retry_delays_minutes() -> list[int]:
@@ -12,8 +13,17 @@ def retry_delays_minutes() -> list[int]:
     return [int(part) for part in raw.split(",")]
 
 
-def schedule_retries(db, payment_id, reference, biller_code, now: datetime) -> None:
-    """Plan the re-queries for a payment that just became Unknown."""
+def schedule_retries(db, payment_id, reference, biller_code, now: datetime) -> bool:
+    """Plan the re-queries for a payment that just became Unknown.
+
+    A payment becomes Unknown only once, so a second request for the same payment
+    (a duplicate event) plans nothing. Returns True when the attempts were planned.
+    """
+    already = db.execute(
+        text("SELECT 1 FROM retry_attempts WHERE payment_id = :p LIMIT 1"), {"p": payment_id}
+    ).first()
+    if already:
+        return False
     for number, minutes in enumerate(retry_delays_minutes(), start=1):
         db.execute(
             text(
@@ -29,6 +39,19 @@ def schedule_retries(db, payment_id, reference, biller_code, now: datetime) -> N
                 "at": now + timedelta(minutes=minutes),
             },
         )
+    return True
+
+
+def cancel_retries(db, payment_id, now: datetime) -> int:
+    """Stop the pending attempts of a payment that was resolved some other way."""
+    result = db.execute(
+        text(
+            "UPDATE retry_attempts SET executed_at = :now, outcome = 'SKIPPED' "
+            "WHERE payment_id = :p AND executed_at IS NULL"
+        ),
+        {"now": now, "p": payment_id},
+    )
+    return result.rowcount
 
 
 class RetryUnknownCommand:
@@ -41,7 +64,12 @@ class RetryUnknownCommand:
         self.biller_code = biller_code
 
     def execute(self, db, now, factory, port) -> None:
-        result = factory.for_biller(self.biller_code).query_status(self.reference)
+        try:
+            adapter = factory.for_biller(self.biller_code)
+        except UnknownBiller:  # no adapter for this biller: do not block the other attempts
+            self._finish(db, self.retry_id, now, "UNKNOWN_BILLER")
+            return
+        result = adapter.query_status(self.reference)
         self._finish(db, self.retry_id, now, result.outcome.value)
         if result.outcome in (Outcome.CONFIRMED, Outcome.REFUSED):
             port.report_outcome(self.reference, result)

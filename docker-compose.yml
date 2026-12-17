@@ -1,3 +1,13 @@
+# Biller addresses and secrets (development values; override them with a .env file).
+x-biller-env: &biller-env
+  ELECTROCO_URL: http://electroco-mock:9001
+  ELECTROCO_API_VERSION: ${ELECTROCO_API_VERSION:-1}
+  ELECTROCO_SECRET: ${ELECTROCO_SECRET:-dev-electroco-secret}
+  AQUACO_URL: http://aquaco-mock:9002
+  TOPUPNET_URL: http://topupnet-mock:9003
+  TOPUPNET_CALLBACK_URL: http://app:8000/callbacks/topupnet
+  TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:-dev-secret}
+
 services:
   db:
     image: postgres:16-alpine
@@ -34,6 +44,7 @@ services:
     environment:
       DATABASE_URL: postgresql://paylink:${POSTGRES_PASSWORD:-paylink_dev}@db:5432/paylink
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      <<: *biller-env
     depends_on:
       db:
         condition: service_healthy
@@ -64,6 +75,48 @@ services:
       rabbitmq:
         condition: service_healthy
     restart: unless-stopped
+
+  reconciliation-worker:
+    build: .
+    image: paylink-app
+    command: ["python", "-m", "workers.reconciliation_worker"]
+    environment:
+      DATABASE_URL: postgresql://paylink:${POSTGRES_PASSWORD:-paylink_dev}@db:5432/paylink
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      <<: *biller-env
+    depends_on:
+      app:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Mock billers: the same image, started with another command.
+  # Control them with POST /_control (delay, refuse, ...), e.g. http://localhost:9001/docs
+  electroco-mock:
+    build: .
+    image: paylink-app
+    command: ["uvicorn", "app.mocks.electroco:app", "--host", "0.0.0.0", "--port", "9001"]
+    environment:
+      ELECTROCO_SECRET: ${ELECTROCO_SECRET:-dev-electroco-secret}
+    ports:
+      - "9001:9001"
+
+  aquaco-mock:
+    build: .
+    image: paylink-app
+    command: ["uvicorn", "app.mocks.aquaco:app", "--host", "0.0.0.0", "--port", "9002"]
+    ports:
+      - "9002:9002"
+
+  topupnet-mock:
+    build: .
+    image: paylink-app
+    command: ["uvicorn", "app.mocks.topupnet:app", "--host", "0.0.0.0", "--port", "9003"]
+    environment:
+      TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:-dev-secret}
+    ports:
+      - "9003:9003"
 
 volumes:
   pgdata:

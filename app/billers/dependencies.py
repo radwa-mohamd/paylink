@@ -1,7 +1,8 @@
 """FastAPI dependencies for Biller Integration and Reconciliation.
 
-Payment Processing is not wired in yet: until it provides the two ports below,
-the endpoints that need them answer 501. Tests replace them with fakes.
+What a biller said goes out as a `biller.outcome` event (see app/billers/events.py).
+Reading payments needs Payment Processing: until it provides `PaymentQueryPort`, the
+reconciliation run answers 501. Tests replace both ports with fakes.
 """
 import os
 from functools import lru_cache
@@ -9,13 +10,15 @@ from functools import lru_cache
 from fastapi import Depends, HTTPException
 from sqlalchemy import text
 
+from app.billers.events import BrokerOutcomePort
 from app.billers.factory import BillerAdapterFactory, load_config
 from app.billers.ports import PaymentOutcomePort, PaymentQueryPort
 from app.database import get_db
 
 
 def get_outcome_port() -> PaymentOutcomePort:
-    raise HTTPException(501, "Payment Processing is not connected yet")
+    """What a biller said is published as an event. Payment Processing consumes it."""
+    return BrokerOutcomePort()
 
 
 def get_payment_query_port() -> PaymentQueryPort:
