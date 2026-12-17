@@ -6,11 +6,12 @@ blocks belong to the repository/service layer, not here.
 """
 from __future__ import annotations
 
+import os
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from app.wallet.limits import DAILY_LIMITS
 
@@ -57,6 +58,71 @@ def _validate_positive_int(value: int, field_name: str) -> int:
     if value <= 0:
         raise ValueError(f"{field_name} must be a positive integer")
     return value
+
+
+def _parse_decimal_env(env_name: str, default: Decimal) -> Decimal:
+    raw = os.environ.get(env_name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        parsed = Decimal(raw.strip())
+    except InvalidOperation as exc:
+        raise ValueError(f"{env_name} must be a valid decimal") from exc
+    return _validate_non_negative_decimal(parsed, env_name)
+
+
+def _parse_positive_int_env(env_name: str, default: int) -> int:
+    raw = os.environ.get(env_name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        parsed = int(raw.strip())
+    except ValueError as exc:
+        raise ValueError(f"{env_name} must be a positive integer") from exc
+    return _validate_positive_int(parsed, env_name)
+
+
+@dataclass(frozen=True)
+class FraudConfig:
+    """Business limit settings for Role 2 fraud checks (loaded from environment with defaults)."""
+
+    min_single_payment: Decimal
+    max_single_payment: Decimal
+    daily_limits: Mapping[str, Decimal]
+    max_attempts: int
+    window_seconds: int
+    block_minutes: int
+
+
+def load_fraud_config() -> FraudConfig:
+    """Load Role 2 fraud limits from environment variables, falling back to brief defaults."""
+    min_amount = _parse_decimal_env("PAYMENT_MIN_AMOUNT", DEFAULT_MIN_SINGLE_PAYMENT)
+    max_amount = _parse_decimal_env("PAYMENT_MAX_AMOUNT", DEFAULT_MAX_SINGLE_PAYMENT)
+    if min_amount > max_amount:
+        raise ValueError("PAYMENT_MIN_AMOUNT cannot be greater than PAYMENT_MAX_AMOUNT")
+
+    daily_limits: dict[str, Decimal] = dict(DAILY_LIMITS)
+    daily_limits["BASIC"] = _parse_decimal_env(
+        "PAYMENT_DAILY_LIMIT_BASIC", DAILY_LIMITS["BASIC"]
+    )
+    daily_limits["VERIFIED"] = _parse_decimal_env(
+        "PAYMENT_DAILY_LIMIT_VERIFIED", DAILY_LIMITS["VERIFIED"]
+    )
+
+    return FraudConfig(
+        min_single_payment=min_amount,
+        max_single_payment=max_amount,
+        daily_limits=daily_limits,
+        max_attempts=_parse_positive_int_env(
+            "PAYMENT_VELOCITY_MAX_ATTEMPTS", DEFAULT_VELOCITY_MAX_ATTEMPTS
+        ),
+        window_seconds=_parse_positive_int_env(
+            "PAYMENT_VELOCITY_WINDOW_SECONDS", DEFAULT_VELOCITY_WINDOW_SECONDS
+        ),
+        block_minutes=_parse_positive_int_env(
+            "PAYMENT_VELOCITY_BLOCK_MINUTES", DEFAULT_VELOCITY_BLOCK_MINUTES
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -162,16 +228,19 @@ class SinglePaymentLimitHandler(FraudHandler):
 
     def __init__(
         self,
-        min_amount: Decimal = DEFAULT_MIN_SINGLE_PAYMENT,
-        max_amount: Decimal = DEFAULT_MAX_SINGLE_PAYMENT,
+        min_amount: Decimal | None = None,
+        max_amount: Decimal | None = None,
     ) -> None:
         super().__init__()
-        _validate_non_negative_decimal(min_amount, "min_amount")
-        _validate_non_negative_decimal(max_amount, "max_amount")
-        if min_amount > max_amount:
+        config = load_fraud_config() if (min_amount is None or max_amount is None) else None
+        resolved_min = config.min_single_payment if min_amount is None else min_amount
+        resolved_max = config.max_single_payment if max_amount is None else max_amount
+        _validate_non_negative_decimal(resolved_min, "min_amount")
+        _validate_non_negative_decimal(resolved_max, "max_amount")
+        if resolved_min > resolved_max:
             raise ValueError("min_amount cannot be greater than max_amount")
-        self.min_amount = min_amount
-        self.max_amount = max_amount
+        self.min_amount = resolved_min
+        self.max_amount = resolved_max
 
     def _check(self, request: FraudCheckRequest) -> FraudCheckResult | None:
         if request.amount < self.min_amount or request.amount > self.max_amount:
@@ -190,7 +259,9 @@ class DailyLimitHandler(FraudHandler):
 
     def __init__(self, daily_limits: Mapping[str, Decimal] | None = None) -> None:
         super().__init__()
-        raw_limits = daily_limits if daily_limits is not None else DAILY_LIMITS
+        raw_limits = (
+            daily_limits if daily_limits is not None else load_fraud_config().daily_limits
+        )
         self._daily_limits: dict[str, Decimal] = {}
         for level, limit in raw_limits.items():
             normalized_level = _normalize_required_str(level, "verification_level")
@@ -217,14 +288,27 @@ class VelocityHandler(FraudHandler):
 
     def __init__(
         self,
-        max_attempts: int = DEFAULT_VELOCITY_MAX_ATTEMPTS,
-        window_seconds: int = DEFAULT_VELOCITY_WINDOW_SECONDS,
-        block_minutes: int = DEFAULT_VELOCITY_BLOCK_MINUTES,
+        max_attempts: int | None = None,
+        window_seconds: int | None = None,
+        block_minutes: int | None = None,
     ) -> None:
         super().__init__()
-        self.max_attempts = _validate_positive_int(max_attempts, "max_attempts")
-        self.window_seconds = _validate_positive_int(window_seconds, "window_seconds")
-        self.block_minutes = _validate_positive_int(block_minutes, "block_minutes")
+        config = (
+            load_fraud_config()
+            if (max_attempts is None or window_seconds is None or block_minutes is None)
+            else None
+        )
+        self.max_attempts = _validate_positive_int(
+            config.max_attempts if max_attempts is None else max_attempts, "max_attempts"
+        )
+        self.window_seconds = _validate_positive_int(
+            config.window_seconds if window_seconds is None else window_seconds,
+            "window_seconds",
+        )
+        self.block_minutes = _validate_positive_int(
+            config.block_minutes if block_minutes is None else block_minutes,
+            "block_minutes",
+        )
 
     def _check(self, request: FraudCheckRequest) -> FraudCheckResult | None:
         now = request.current_time()
@@ -248,21 +332,27 @@ class VelocityHandler(FraudHandler):
 
 def build_default_fraud_chain(
     *,
-    min_amount: Decimal = DEFAULT_MIN_SINGLE_PAYMENT,
-    max_amount: Decimal = DEFAULT_MAX_SINGLE_PAYMENT,
+    min_amount: Decimal | None = None,
+    max_amount: Decimal | None = None,
     daily_limits: Mapping[str, Decimal] | None = None,
-    max_attempts: int = DEFAULT_VELOCITY_MAX_ATTEMPTS,
-    window_seconds: int = DEFAULT_VELOCITY_WINDOW_SECONDS,
-    block_minutes: int = DEFAULT_VELOCITY_BLOCK_MINUTES,
+    max_attempts: int | None = None,
+    window_seconds: int | None = None,
+    block_minutes: int | None = None,
 ) -> FraudHandler:
     """Assemble the standard fraud-check Chain of Responsibility."""
+    config = load_fraud_config()
     blocked = BlockedAccountHandler()
-    single_limit = SinglePaymentLimitHandler(min_amount=min_amount, max_amount=max_amount)
-    daily_limit = DailyLimitHandler(daily_limits=daily_limits)
+    single_limit = SinglePaymentLimitHandler(
+        min_amount=config.min_single_payment if min_amount is None else min_amount,
+        max_amount=config.max_single_payment if max_amount is None else max_amount,
+    )
+    daily_limit = DailyLimitHandler(
+        daily_limits=config.daily_limits if daily_limits is None else daily_limits
+    )
     velocity = VelocityHandler(
-        max_attempts=max_attempts,
-        window_seconds=window_seconds,
-        block_minutes=block_minutes,
+        max_attempts=config.max_attempts if max_attempts is None else max_attempts,
+        window_seconds=config.window_seconds if window_seconds is None else window_seconds,
+        block_minutes=config.block_minutes if block_minutes is None else block_minutes,
     )
     blocked.set_next(single_limit).set_next(daily_limit).set_next(velocity)
     return blocked

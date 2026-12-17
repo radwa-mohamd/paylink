@@ -67,31 +67,70 @@ In `app/payments/fraud.py`, `build_default_fraud_chain(...)` assembles the pipel
 
 Database-backed velocity, daily-limit, and temporary-block persistence are additionally verified in `tests/test_payment_service.py` and `tests/test_payment_postgres_integration.py` (including `test_fraud_velocity_and_insufficient_funds_reject_without_hold_or_biller_call`, `test_daily_limit_rejection_and_cairo_midnight_rollover`, and `test_pg_temporary_block_on_conflict_and_customer_profile_queries`).
 
-## 6. Before/After Design (Evidence-Based)
+## 6. Code Before and Design Evolution (Evidence-Based)
 
-In Git history, `app/payments/fraud.py` was introduced directly using Chain of Responsibility in commit `ca9008c` (there is no earlier procedural fraud-check commit in the repository). Within `app/payments/fraud.py`, the design evolved between the first draft and the hardened final implementation:
+In Git history, `app/payments/fraud.py` was introduced directly using Chain of Responsibility in commit `ca9008c` (there is no earlier procedural fraud-check commit in the repository).
+
+An illustrative example of the monolithic alternative that was avoided (never committed):
+
+```python
+def run_fraud_checks(customer, amount: Decimal, daily_used: Decimal, attempts: list[datetime]) -> bool:
+    if customer.status == "BLOCKED":
+        return False
+    elif amount < Decimal("5.00") or amount > Decimal("10000.00"):
+        return False
+    elif daily_used + amount > DAILY_LIMITS[customer.verification_level]:
+        return False
+    elif len([t for t in attempts if ...]) >= 5:
+        return False
+    return True
+```
+
+Within `app/payments/fraud.py`, the actual implementation evolved across three stages:
 - **First draft:** Relied on caller-provided values without full normalization/finiteness checks and evaluated `datetime.now(UTC)` inside individual checks.
 - **Hardened implementation:** Added strict `__post_init__` validation on `FraudCheckRequest` (finite non-negative `Decimal`s, timezone-aware `datetime`s, `.strip().upper()` normalization and allowlist validation for `account_status`), constructor validation on `SinglePaymentLimitHandler` and `VelocityHandler`, and single-timestamp pinning inside `FraudHandler.handle`.
+- **Environment configuration pass:** Added `load_fraud_config()` (`FraudConfig`) so single-payment limits (`PAYMENT_MIN_AMOUNT`, `PAYMENT_MAX_AMOUNT`), daily limits (`PAYMENT_DAILY_LIMIT_BASIC`, `PAYMENT_DAILY_LIMIT_VERIFIED` falling back to Role 1's `app/wallet/limits.py`), and velocity rules (`PAYMENT_VELOCITY_MAX_ATTEMPTS`, `PAYMENT_VELOCITY_WINDOW_SECONDS`, `PAYMENT_VELOCITY_BLOCK_MINUTES`) are read from configuration while preserving Brief Section 2.6 defaults (`5.00`, `10000.00`, `5000.00`/`30000.00`, `5`, `60s`, `10m`), and `PaymentService.prepare_payment` shares `load_fraud_config().window_seconds`.
 
 ## 7. Advantages and Trade-Offs
 
-- **Advantages:** Clean short-circuit ordering (cheap account status check before daily/velocity checks), zero DB/HTTP dependencies in `fraud.py`, deterministic unit testing with injected `FraudCheckRequest`, and shared `DAILY_LIMITS` configuration from Role 1 (`app/wallet/limits.py`).
-- **Trade-Offs:** Passing pre-fetched data via `FraudCheckRequest` keeps handlers pure, but means `PaymentService` acquires the customer row lock upfront via `get_customer_wallet_contact(..., for_update=True)` and reads `get_customer_fraud_profile(..., for_update=False)` (without acquiring a second lock), `daily_used`, and `recent_attempt_timestamps` before calling the chain—even if `BlockedAccountHandler` would reject the request. Additionally, provisional rules (excluding fees from `daily_used`, counting `DAILY_USAGE_STATES` including `FundsHeld`/`SentToBiller`/`Unknown` toward daily limits, and passing `include_rejected=True` to count rejected non-replayed attempts toward velocity) are controlled via explicit code-level constants and parameters rather than runtime configuration, and are documented in `docs/part-2.md` for team alignment.
+- **Advantages:** Clean short-circuit ordering (cheap account status check before daily/velocity checks), zero DB/HTTP dependencies in `fraud.py`, deterministic unit testing with injected `FraudCheckRequest`, and environment-overridable limits with shared `DAILY_LIMITS` defaults from Role 1 (`app/wallet/limits.py`).
+- **Trade-Offs:** Passing pre-fetched data via `FraudCheckRequest` keeps handlers pure, but means `PaymentService` acquires the customer row lock upfront via `get_customer_wallet_contact(..., for_update=True)` and reads `get_customer_fraud_profile(..., for_update=False)` (without acquiring a second lock), `daily_used`, and `recent_attempt_timestamps` before calling the chain—even if `BlockedAccountHandler` would reject the request. Additionally, provisional rules (excluding fees from `daily_used`, counting `DAILY_USAGE_STATES` including `FundsHeld`/`SentToBiller`/`Unknown` toward daily limits, and passing `include_rejected=True` to count rejected non-replayed attempts toward velocity) are controlled via explicit code-level constants/parameters and documented in `docs/part-2.md` for team alignment.
 
-## 8. AI Assistance and Critical Evaluation
+## 8. AI Assistance, Final Code, and Critical Evaluation
 
-Based on the Phase 2 implementation and code review iterations in this project:
+Based on the Phase 2 implementation and review iterations recorded in `docs/prompt-log.md` (Entries 5 & 10; exact pre-commit chat text is summarized from session history):
+- **Prompt (summary) & answer:** AI was asked to implement Fraud Checks using Chain of Responsibility in `app/payments/fraud.py` via TDD (`tests/test_fraud_chain.py` first) for blocked accounts, `[5, 10000]` bounds, `BASIC`/`VERIFIED` daily limits, and the 5-in-60s / 10-minute velocity block. It generated `BlockedAccountHandler -> SinglePaymentLimitHandler -> DailyLimitHandler -> VelocityHandler`, `FraudCheckRequest`, `FraudCheckResult`, and `build_default_fraud_chain`.
 - **Accepted:** Abstract `FraudHandler` chain structure, `BlockedAccountHandler -> SinglePaymentLimitHandler -> DailyLimitHandler -> VelocityHandler` ordering, and reuse of `app.wallet.limits.DAILY_LIMITS`.
 - **Critiqued & fixed after review:**
   1. **Evaluation clock drift:** Different handlers calling `datetime.now()` independently could cause boundary drift across checks — fixed by pinning `request.now` once at `FraudHandler.handle` entry and rejecting naive datetimes.
   2. **Monetary safety:** Accepting `float`, `NaN`, or `Infinity` would break exact decimal rules — fixed by enforcing `isinstance(..., Decimal)` and `.is_finite()` with non-negative checks.
   3. **Input/config validation gaps:** Unnormalized `" active "` / invalid statuses and invalid `VelocityHandler` constructor values (`bool` / `<= 0`) were rejected in review and explicitly guarded + tested.
+  4. **Hardcoded limits:** Business limits were initially constants in `fraud.py` and `service.py` — fixed via `load_fraud_config()` reading validated environment variables with Section 2.6 defaults.
+- **Final code structure (`app/payments/fraud.py`):**
+
+```python
+class FraudHandler(ABC):
+    def handle(self, request: FraudCheckRequest) -> FraudCheckResult:
+        if request.now is None:
+            request = replace(request, now=datetime.now(UTC))
+        rejection = self._check(request)
+        if rejection is not None:
+            return rejection
+        if self._next is not None:
+            return self._next.handle(request)
+        return FraudCheckResult(allowed=True)
+```
+
+Why this is better: each rule is isolated, testable in memory, short-circuits immediately on rejection, enforces type/decimal/timezone invariants, and loads business numbers from configuration.
 
 ## 9. Repository Mapping
 
-| Component | Path |
-| --- | --- |
-| Handlers & chain builder | `app/payments/fraud.py` |
-| Daily limit constants (Role 1) | `app/wallet/limits.py` |
-| Orchestration & persistence integration | `app/payments/service.py`, `app/payments/repository.py` |
-| Unit tests | `tests/test_fraud_chain.py` |
+| Pattern | Module / Folder | Tests |
+| --- | --- | --- |
+| Chain of Responsibility | `app/payments/` (`fraud.py`, `service.py`, `repository.py`) | `tests/test_fraud_chain.py`, `tests/test_payment_service.py`, `tests/test_payment_postgres_integration.py` |
+
+Detailed file breakdown:
+- Handlers, `FraudConfig` / `load_fraud_config`, & chain builder: `app/payments/fraud.py`
+- Daily limit defaults (Role 1): `app/wallet/limits.py`
+- Orchestration & persistence integration: `app/payments/service.py`, `app/payments/repository.py`
+- Unit & env-config tests: `tests/test_fraud_chain.py`

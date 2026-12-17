@@ -12,6 +12,7 @@ from app.payments.fraud import (
     SinglePaymentLimitHandler,
     VelocityHandler,
     build_default_fraud_chain,
+    load_fraud_config,
 )
 
 NOW = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
@@ -354,3 +355,57 @@ def test_single_payment_limit_handler_rejects_invalid_configuration():
 
     with pytest.raises(TypeError):
         SinglePaymentLimitHandler(max_amount=10000.0)
+
+
+def test_load_fraud_config_defaults_and_env_overrides(monkeypatch):
+    defaults = load_fraud_config()
+    assert defaults.min_single_payment == Decimal("5.00")
+    assert defaults.max_single_payment == Decimal("10000.00")
+    assert defaults.daily_limits["BASIC"] == Decimal("5000.00")
+    assert defaults.daily_limits["VERIFIED"] == Decimal("30000.00")
+    assert defaults.max_attempts == 5
+    assert defaults.window_seconds == 60
+    assert defaults.block_minutes == 10
+
+    monkeypatch.setenv("PAYMENT_MIN_AMOUNT", "10.00")
+    monkeypatch.setenv("PAYMENT_MAX_AMOUNT", "500.00")
+    monkeypatch.setenv("PAYMENT_DAILY_LIMIT_BASIC", "1000.00")
+    monkeypatch.setenv("PAYMENT_DAILY_LIMIT_VERIFIED", "2500.00")
+    monkeypatch.setenv("PAYMENT_VELOCITY_MAX_ATTEMPTS", "2")
+    monkeypatch.setenv("PAYMENT_VELOCITY_WINDOW_SECONDS", "120")
+    monkeypatch.setenv("PAYMENT_VELOCITY_BLOCK_MINUTES", "15")
+
+    chain = build_default_fraud_chain()
+    assert chain.handle(_request(amount=Decimal("9.99"))).code == "SINGLE_PAYMENT_LIMIT_EXCEEDED"
+    assert (
+        chain.handle(
+            _request(amount=Decimal("200.00"), daily_used=Decimal("900.00"))
+        ).code
+        == "DAILY_LIMIT_EXCEEDED"
+    )
+    velocity_rejection = chain.handle(
+        _request(
+            amount=Decimal("100.00"),
+            recent_attempt_timestamps=[NOW - timedelta(seconds=90), NOW - timedelta(seconds=30)],
+        )
+    )
+    assert velocity_rejection.code == "VELOCITY_LIMIT_EXCEEDED"
+    assert velocity_rejection.block_until == NOW + timedelta(minutes=15)
+
+
+@pytest.mark.parametrize(
+    ("env_name", "env_value"),
+    [
+        ("PAYMENT_MIN_AMOUNT", "not-a-number"),
+        ("PAYMENT_MIN_AMOUNT", "-1.00"),
+        ("PAYMENT_MAX_AMOUNT", "NaN"),
+        ("PAYMENT_DAILY_LIMIT_BASIC", "bad"),
+        ("PAYMENT_VELOCITY_MAX_ATTEMPTS", "0"),
+        ("PAYMENT_VELOCITY_WINDOW_SECONDS", "abc"),
+        ("PAYMENT_VELOCITY_BLOCK_MINUTES", "-5"),
+    ],
+)
+def test_load_fraud_config_rejects_invalid_env_values(monkeypatch, env_name, env_value):
+    monkeypatch.setenv(env_name, env_value)
+    with pytest.raises(ValueError):
+        load_fraud_config()

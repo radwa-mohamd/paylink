@@ -210,6 +210,17 @@ Be honest: rejected or fixed answers earn marks when you explain why.
 - **Summary of answer:** Implemented 14 PostgreSQL integration tests and identified both a CI thread-ID reuse failure and 87 SQLite `date`/`datetime` adapter deprecation warnings.
 - **Verdict:** Fixed: (1) rejected `threading.get_ident()` worker tracking in `test_pg_concurrent_recover_stale_sent_payments_skip_locked` (which failed on CI when an exited thread's OS ID was reused) and replaced it with separate per-worker scheduler closures (`1313819`); (2) fixed all 87 SQLite deprecation warnings cleanly via ISO adaptation in `_DecimalCompatCursor._adapt_params` and `sa.bindparam("at", type_=sa.DateTime(timezone=True))` in `test_payment_repository.py` rather than suppressing warnings.
 
+### Entry 10 (Phase 2)
+
+- **Date:** 2026-12-18 (local Role 2 completion pass after `6273ae8`)
+- **Author:** Habiba
+- **Stage:** Role 2 Completion (Event Contract, Configurability, & Pattern Docs, TDD)
+- **Tool and model:** AI coding assistant (exact model version not recorded in repo)
+- **Prompt (summary):**
+  > Audit Role 2 against the original Student Brief PDF and `part-2.md`, fix missing `"biller_code"` in `_build_event` for `payment.unknown`, move hardcoded Role 2 limits to environment configuration (`load_fraud_config()`), complete Role 2 pattern documentation, and verify with TDD tests and full suite runs without touching other roles' files.
+- **Summary of answer:** Wrote failing RED tests for `biller_code` and env-configured fraud/velocity limits, added `"biller_code": biller_name.strip().lower()` in `app/payments/service.py`, added `FraudConfig` / `load_fraud_config()` in `app/payments/fraud.py` (while sharing configured `window_seconds` in `prepare_payment`), and completed the before-code/prompt/final-code sections of `docs/patterns/state-payment.md` and `docs/patterns/chain-of-responsibility-fraud.md`.
+- **Verdict:** Fixed after audit: confirmed `_build_event` omitted `"biller_code"` required by `workers/reconciliation_worker.py` (kept `"biller"` for Role 4 compatibility) and replaced hardcoded `[5, 10000]` and velocity constants (`5`, `60s`, `10m`) plus `DAILY_LIMITS` overrides with validated environment configuration in `app/payments/` while preserving Role 1's `app/wallet/limits.py` untouched.
+
 ## Member 3 - Jana
 
 ## Entry 1

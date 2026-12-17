@@ -1488,3 +1488,95 @@ def test_apply_biller_outcome_locks_wallets_in_deterministic_ascending_order(svc
     assert get_balances(svc_db, ids["wallet_id"]) == (Decimal("397.50"), Decimal("0.00"))
     assert get_balances(svc_db, cust2_wallet_id) == (Decimal("397.50"), Decimal("0.00"))
     assert get_balances(svc_db, ids["agent_wallet_id"]) == (Decimal("2.00"), Decimal("0.00"))
+
+
+def test_payment_unknown_event_includes_lowercase_biller_code_and_passes_reconciliation_worker(
+    svc_db,
+):
+    import json
+
+    from workers.reconciliation_worker import handle_event
+
+    ids = _seed_catalog_and_users(svc_db, wallet_balance=Decimal("200.00"))
+    adapter = FakeBillerAdapter(pay_exception=RuntimeError("socket timeout"))
+    service, events = _make_service({"electroco": adapter})
+
+    prep = service.prepare_payment(
+        svc_db,
+        customer_id=ids["customer_id"],
+        service_id=ids["electro_service_id"],
+        account_ref="MTR-CODE-1",
+        bill_amount=Decimal("100.00"),
+        idempotency_key="biller-code-1",
+    )
+    svc_db.commit()
+
+    res = service.call_biller(
+        biller_code=prep.biller_code,
+        reference=prep.result.reference,
+        bill_amount=prep.result.bill_amount,
+    )
+    settled, event = service.settle_payment(svc_db, prep.result.reference, res)
+    svc_db.commit()
+    service.publish_event_safely(event)
+
+    assert settled.state == PaymentState.UNKNOWN
+    assert events[-1]["biller"] == "ElectroCo"
+    assert events[-1]["biller_code"] == "electroco"
+
+    # Reset existing retries to simulate broker delivery into reconciliation_worker cleanly.
+    svc_db.execute(
+        text("DELETE FROM retry_attempts WHERE payment_id = :p"),
+        {"p": settled.payment_id},
+    )
+    outcome = handle_event(
+        svc_db,
+        json.dumps(events[-1]).encode("utf-8"),
+        datetime(2026, 12, 15, 12, 5, tzinfo=UTC),
+    )
+    assert outcome == "scheduled"
+
+
+def test_prepare_payment_uses_configured_velocity_window_from_env(svc_db, monkeypatch):
+    monkeypatch.setenv("PAYMENT_VELOCITY_MAX_ATTEMPTS", "2")
+    monkeypatch.setenv("PAYMENT_VELOCITY_WINDOW_SECONDS", "120")
+    monkeypatch.setenv("PAYMENT_VELOCITY_BLOCK_MINUTES", "15")
+
+    now = datetime(2026, 12, 15, 12, 5, tzinfo=UTC)
+    ids = _seed_catalog_and_users(svc_db, wallet_balance=Decimal("500.00"))
+    adapter = FakeBillerAdapter(pay_result=BillerResult(Outcome.CONFIRMED, biller_reference="E-V"))
+    service, _ = _make_service({"electroco": adapter}, now=now)
+
+    for idx, seconds_ago in enumerate((90, 80), start=1):
+        repository.create_payment(
+            svc_db,
+            reference=f"PL-ENV-{idx}",
+            idempotency_key=f"env-vel-{idx}",
+            customer_id=ids["customer_id"],
+            wallet_id=ids["wallet_id"],
+            biller_id=ids["electro_id"],
+            service_id=ids["electro_service_id"],
+            account_ref="MTR-1",
+            bill_amount=Decimal("20.00"),
+            fee_amount=Decimal("2.50"),
+            total_amount=Decimal("22.50"),
+            state=PaymentState.COMPLETED,
+            created_at=now - timedelta(seconds=seconds_ago),
+        )
+    svc_db.commit()
+
+    prepared = service.prepare_payment(
+        svc_db,
+        customer_id=ids["customer_id"],
+        service_id=ids["electro_service_id"],
+        account_ref="MTR-1",
+        bill_amount=Decimal("20.00"),
+        idempotency_key="env-vel-3",
+    )
+    svc_db.commit()
+
+    assert prepared.result.state == PaymentState.REJECTED
+    assert "2 payments in 120 seconds" in (prepared.result.reason or "")
+    profile = repository.get_customer_fraud_profile(svc_db, ids["customer_id"])
+    assert profile is not None
+    assert profile.blocked_until == now + timedelta(minutes=15)
