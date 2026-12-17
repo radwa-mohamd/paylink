@@ -9,6 +9,7 @@ SUPPORTED_EVENT_TYPES = {
     "payment.completed",
     "payment.failed",
     "payment.unknown",
+    "payment.refunded",
 }
 
 

@@ -16,12 +16,14 @@ from app.notifications.templates import (
     payment_completed,
     payment_failed,
     payment_processing,
+    payment_refunded,
 )
 
 SUPPORTED_EVENT_TYPES = {
     "payment.completed",
     "payment.failed",
     "payment.unknown",
+    "payment.refunded",
 }
 
 MAX_RETRIES = int(os.getenv("NOTIFICATION_MAX_RETRIES", "3"))
@@ -78,6 +80,11 @@ class NotificationService:
                 reference=reference,
             )
             channels = ("SMS", "PUSH")
+        elif event_type == "payment.refunded":
+            message = payment_refunded(
+                amount=amount, biller=biller, reference=reference
+            )
+            channels = ("SMS",)
         elif event_type == "payment.unknown":
             message = payment_processing(biller=biller, reference=reference)
             channels = ("SMS",)
