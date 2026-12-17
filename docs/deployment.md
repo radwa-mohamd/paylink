@@ -21,25 +21,39 @@ The workflow is `.github/workflows/ci.yml`. Jobs run in this order:
 The container starts with `alembic upgrade head`, so the tables are created or updated before the
 API accepts requests.
 
-## Options we compared
+## Deployment comparison: local, virtual machine, managed containers
 
-| Option | Good | Bad |
-|--------|------|-----|
-| 1. `docker compose` on the GitHub runner | No server to manage, free, the same compose file as local work | The runner is deleted after the job, so nothing stays running: it proves the deployment works but does not host the system |
-| 2. `docker compose` on a self-hosted runner (a team laptop or a small server) | Same pipeline, the system stays running, simple rollback | Someone must keep the machine on and updated; a runner on a laptop is a security risk if the repository is public |
-| 3. Cloud virtual machine, deploy over SSH | Always on, close to production | Needs an account, a server to patch, secrets for SSH, and costs money |
-| 4. Managed platform (a PaaS that runs containers) | Little to operate, built-in rollbacks, managed database | Account and cost, less control, we would need a hosted RabbitMQ and PostgreSQL |
-| 5. Kubernetes | Rolling updates and automatic rollback | Far too heavy for 4 students and one service |
+We compare what we run today (the whole stack with `docker compose` on a team laptop or a runner) with two
+cloud options. The stack has 8 containers: the app, two workers, PostgreSQL, RabbitMQ and three mock billers.
+In a real launch the mock billers would disappear and the real billers would be called over the internet.
+
+| | A. Local (`docker compose` on a laptop, self-hosted runner) | B. Cloud virtual machine (compose over SSH) | C. Managed container service (app and workers as containers, managed PostgreSQL and broker) |
+|--|--|--|--|
+| **Cost** | Almost zero: the laptop we already own and electricity. | Low and fixed: one small VM, roughly 10 to 40 USD per month for 2 to 4 vCPU. Backups cost extra. | Higher and variable: containers billed by use, plus a managed database and broker, roughly 80 to 300 USD per month for a small production setup. |
+| **Scaling** | None. One machine; a busy day can only be handled by a bigger laptop. We can run more worker containers with `docker compose up --scale`, but they share the same CPU and memory. | Vertical (a bigger VM) and manual horizontal (a second VM and a load balancer, which we would set up ourselves). | Horizontal and mostly automatic: more app and worker containers when the load grows, the database and broker scale on their own. Best fit for the busiest day of the month. |
+| **Risk** | Highest. The machine is a single point of failure (sleep, power cut, Wi-Fi). No backups unless we make them. Anyone with access to the laptop sees the secrets. A self-hosted runner on a laptop is also a security risk. | Medium. One VM is still a single point of failure and we must patch the operating system and secure SSH. Secrets are stored in files or in the CI settings. | Lowest operational risk: health checks, restarts and rolling updates are built in, and the platform can store secrets and take database backups. New risks are vendor lock-in, a surprise bill, and the time the team needs to learn the platform. |
+| **Rollback** | `git checkout` and `docker compose up` (our current script). Database migrations are not undone. | Same script over SSH. | Redeploy the previous image tag; many platforms keep it for us. |
+| **Good for** | Development, the demo and the course. | A first real launch with a small load. | Real traffic, a regulated money system, and the busiest days. |
+
+Costs are rough estimates for planning and depend on the provider, the region and the size. Check them with the
+provider's price calculator before deciding.
+
+**What this means for PayLink.** PayLink holds customers' money, so the system must stay up, must not lose data
+and must handle peak load. Option A cannot promise any of this, which is acceptable for a university project but
+not for a launch. Option B is the cheapest honest step to production, but it has no automatic scaling or failover.
+Option C costs more, but it matches the quality goals of the brief (availability and resilience) best.
+Because the workers and the app already run as separate containers that talk through RabbitMQ, moving from A to B
+or C needs no code change: only the image registry, the secrets, and a managed PostgreSQL and broker.
 
 ## Our choice
 
-Options 1 and 2 with the same workflow. By default the `deploy` job runs on a GitHub runner
-(option 1), so the pipeline works for everyone with no setup. To deploy on a team laptop (option 2),
+For this project we use option A with the same workflow. By default the `deploy` job runs on a GitHub runner,
+so the pipeline works for everyone with no setup. To keep the stack running on a team laptop (self-hosted runner),
 register a self-hosted runner and set the repository variable `DEPLOY_RUNNER=self-hosted`.
 
 Why: the brief asks for a local deployment, the whole system already starts with one
-`docker compose up`, and a simple script is easy to explain and to test. A cloud virtual machine or
-a managed platform would be the next step for a real launch.
+`docker compose up`, and a simple script is easy to explain and to test. A cloud virtual machine (B) would be the first step for a real launch, and a managed container service (C)
+the target for real traffic, as the comparison above shows.
 
 ## Rollback: what it does and what it does not do
 
