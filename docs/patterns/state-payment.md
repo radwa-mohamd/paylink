@@ -20,9 +20,23 @@ Encoding all 8 states x 7 actions in conditional `if/elif` chains inside orchest
 
 The State Pattern encapsulates state-specific transition behavior inside dedicated classes (`PaymentStateBehavior` subclasses) while keeping a lightweight context (`PaymentStateMachine`) independent of SQLAlchemy models, FastAPI routers, and wallet operations. Adding or auditing transitions for a given state stays localized to that state's class rather than buried in branching logic.
 
-## 3. Previous Approach (Git History Check)
+## 3. Code Before and Why an Alternative Was Rejected
 
-In Git history, no earlier procedural transition implementation was committed prior to `ca9008c` (`Implement payment state pattern and fraud checks`), where `app/payments/state.py` and `tests/test_payment_state.py` were introduced directly. Accordingly, there is no prior committed "code before" file in the repository (during implementation, a plain enum-to-set transition dictionary was intentionally avoided in favor of polymorphic state objects).
+In Git history, no earlier procedural transition implementation was committed prior to `ca9008c` (`Implement payment state pattern and fraud checks`), where `app/payments/state.py` and `tests/test_payment_state.py` were introduced directly.
+
+An illustrative example of the monolithic branching alternative that was intentionally avoided (never committed):
+
+```python
+def transition_payment(payment, action: str, reason: str | None = None) -> None:
+    if payment.state == "Initiated" and action == "hold_funds":
+        payment.state = "FundsHeld"
+    elif payment.state in ("SentToBiller", "Unknown") and action == "confirm":
+        payment.state = "Completed"
+    elif payment.state == "Unknown" and action == "refund":
+        raise ValueError("Cannot refund Unknown")  # easy to miss across 8 x 7 cases
+```
+
+As states and events grow (`8 states x 7 actions`), scattering conditional checks across callers risks missing guardrails such as preventing `Unknown -> Refunded` or leaving `.reason` intact when an illegal transition is rejected.
 
 ## 4. Implementation and Concrete State Classes
 
@@ -70,21 +84,44 @@ Service-level pre-wallet enforcement is also verified in `tests/test_payment_ser
 - **Advantages:** Enforces brief Section 2.5 invariants in one DB-free domain module; prevents illegal transitions from touching ledger entries; easy to verify exhaustively with a state x action matrix test.
 - **Trade-Offs:** Adds 8 small classes vs a compact lookup table, and requires coordination between `PaymentStateMachine` (domain transitions) and `Outcome.ACCEPTED` handling in `PaymentService.apply_biller_outcome` (since `ACCEPTED` keeps `SentToBiller` / `Unknown` unchanged rather than transitioning to a new state).
 
-## 8. AI Assistance and Critical Evaluation
+## 8. AI Assistance, Final Code, and Critical Evaluation
 
-Based on the Phase 2 implementation and code-review sessions recorded in this project:
-- **Initial implementation:** AI assisted with scaffolding the 8 state subclasses, `PaymentStateMachine`, and exhaustive transition tests.
+Based on the Phase 2 implementation and code-review sessions recorded in `docs/prompt-log.md` (Entry 4; exact pre-commit chat text is summarized from session history):
+- **Prompt (summary) & answer:** AI was asked to implement the Payment State Pattern in `app/payments/state.py` via TDD (`tests/test_payment_state.py` first) strictly matching `docs/design/payment-state.mmd` and `docs/part-2.md` without SQLAlchemy/FastAPI coupling. It generated 8 concrete `PaymentStateBehavior` subclasses, `PaymentStateMachine`, and initial transition tests.
 - **Critique & fixes applied after review:**
   1. `PaymentStateBehavior` initially lacked an abstract method/property, meaning `PaymentStateBehavior()` could be instantiated directly instead of enforcing an abstract interface — fixed by adding abstract `@property def state(self) -> PaymentState`.
   2. `PaymentStateMachine.__init__` initially used `initial_state or InitiatedState()`, which relies on truthiness rather than explicit identity — fixed to `initial_state if initial_state is not None else InitiatedState()`.
   3. Added explicit behavioral tests confirming `from_state("Unknown")`, invalid state `ValueError`, `.current_state`/`.action` on `InvalidStateTransition`, unchanged `.reason` after rejected transitions, and `Completed` rejecting `refund()`.
+- **Final code structure (`app/payments/state.py`):**
+
+```python
+class SentToBillerState(PaymentStateBehavior):
+    @property
+    def state(self) -> PaymentState:
+        return PaymentState.SENT_TO_BILLER
+
+    def confirm(self, machine: PaymentStateMachine) -> PaymentStateBehavior:
+        return CompletedState()
+
+    def fail(self, machine: PaymentStateMachine, reason: str | None = None) -> PaymentStateBehavior:
+        machine.reason = reason
+        return FailedState()
+
+    def mark_unknown(self, machine: PaymentStateMachine) -> PaymentStateBehavior:
+        return UnknownState()
+```
+
+Why this is better: transition rules live inside cohesive polymorphic state classes instead of fragile branching statements, `InvalidStateTransition` preserves `.current_state`/`.action`, and `PaymentStateMachine` is reusable cleanly in both `repository.py` and `service.py`.
 
 ## 9. Repository Mapping
 
-| Component | Path |
-| --- | --- |
-| `PaymentState` enum | `app/payments/models.py` |
-| State classes & `PaymentStateMachine` | `app/payments/state.py` |
-| Transition guard on persistence | `app/payments/repository.py` (`record_state_transition`) |
-| Pre-wallet outcome validation | `app/payments/service.py` (`apply_biller_outcome`) |
-| Unit tests | `tests/test_payment_state.py` |
+| Pattern | Module / Folder | Tests |
+| --- | --- | --- |
+| State | `app/payments/` (`state.py`, `models.py`, `repository.py`, `service.py`) | `tests/test_payment_state.py`, `tests/test_payment_service.py` |
+
+Detailed file breakdown:
+- `PaymentState` enum: `app/payments/models.py`
+- State classes & `PaymentStateMachine`: `app/payments/state.py`
+- Transition guard on persistence: `app/payments/repository.py` (`record_state_transition`)
+- Pre-wallet outcome validation: `app/payments/service.py` (`apply_biller_outcome`)
+- Unit tests: `tests/test_payment_state.py`

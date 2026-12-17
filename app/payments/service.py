@@ -30,7 +30,12 @@ from app.catalog.repository import get_service, quote_fee
 from app.fees.commission import calculate_commission
 from app.messaging.publisher import publish_payment_event
 from app.payments import repository
-from app.payments.fraud import FraudCheckRequest, FraudHandler, build_default_fraud_chain
+from app.payments.fraud import (
+    FraudCheckRequest,
+    FraudHandler,
+    build_default_fraud_chain,
+    load_fraud_config,
+)
 from app.payments.models import Payment, PaymentState, PaymentStateHistory
 from app.payments.repository import CAIRO_TZ
 from app.payments.state import InvalidStateTransition, PaymentStateMachine
@@ -41,7 +46,6 @@ from app.wallet.repository import charge_funds, credit_commission, hold_funds, r
 logger = logging.getLogger(__name__)
 
 DEFAULT_STALE_PAYMENT_SECONDS = int(os.environ.get("STALE_PAYMENT_SECONDS", "60"))
-VELOCITY_WINDOW_SECONDS = 60
 MAX_ACCOUNT_REF_LENGTH = 100
 
 _WALLETS_TABLE = sa.table("wallets", sa.column("wallet_id"))
@@ -208,6 +212,7 @@ def _build_event(
         "amount": str(payment.bill_amount),
         "fee": str(payment.fee_amount),
         "biller": biller_name,
+        "biller_code": biller_name.strip().lower(),
         "reference": payment.reference,
         "phone": phone,
         "device_token": device_token,
@@ -417,12 +422,13 @@ class PaymentService:
                 event=None,
             )
 
+        fraud_config = load_fraud_config()
         profile = repository.get_customer_fraud_profile(db, customer_id, for_update=False)
         daily_used = repository.get_daily_used(db, customer_id, cairo_date)
         recent_attempts = repository.get_recent_attempt_timestamps(
             db,
             customer_id,
-            now - timedelta(seconds=VELOCITY_WINDOW_SECONDS),
+            now - timedelta(seconds=fraud_config.window_seconds),
             include_rejected=True,
             exclude_payment_id=payment.payment_id,
         )
