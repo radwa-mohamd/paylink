@@ -24,7 +24,7 @@ Year Work Project, Faculty of Computers and Information, Cairo University.
 
 You need Docker and Docker Compose.
 
-    git clone <repository-url> && cd paylink
+    git clone https://github.com/<your-team>/paylink.git && cd paylink
     docker compose up --build
 
 Wait until the services are healthy, then open:
@@ -38,7 +38,8 @@ Wait until the services are healthy, then open:
 | AquaCo mock | http://localhost:9002/docs |
 | TopUpNet mock | http://localhost:9003/docs |
 
-The app container runs `alembic upgrade head` on start, so the tables are created automatically.
+The app container runs `alembic upgrade head` and loads the biller catalog on start, so the tables and the
+four billers (ElectroCo, AquaCo, TopUpNet, NetCo) are ready.
 Stop everything with `docker compose down` (add `-v` to delete the database volume).
 
 ## Architecture
@@ -46,6 +47,7 @@ Stop everything with `docker compose down` (add `-v` to delete the database volu
 A modular monolith (FastAPI + PostgreSQL) with two event-driven workers connected through RabbitMQ.
 
     app                  FastAPI application (API + domain logic)
+    payments-worker      applies late biller answers (callback, re-query) to payments
     notifications-worker consumes payment events, sends SMS / email / push with retry
     reconciliation-worker re-queries Unknown payments and compares settlement files
     db                   PostgreSQL 16
@@ -58,7 +60,7 @@ Modules (each has its own package, tests and public interface):
 |--------|--------|----------------|
 | Accounts and Wallet | `app/wallet` | customers, wallets, ledger, holds, top-ups, limits |
 | Biller Catalog | `app/catalog` | billers, services, fee lookup, admin endpoints |
-| Payment Processing | `app/payments` | payment life cycle (State), idempotency, fraud chain |
+| Payment Processing | `app/payments` | payment life cycle (State), idempotency, fraud chain, pay / inquiry / support endpoints |
 | Biller Integration | `app/billers` | one adapter per biller, timeout, retries, callbacks |
 | Fees and Commissions | `app/fees` | fixed, percentage, tiered and promotion fees; agent commission |
 | Notifications | `app/notifications` | templates, providers, observer, retry |
@@ -71,15 +73,35 @@ Command (`app/billers/retry.py`).
 
 Architecture decisions are in `docs/adr/`. Diagrams (PlantUML / Mermaid source) are in `docs/design/`.
 
-## Try it
+## Try it: pay a bill
 
-Create a customer, top up the wallet, and list billers (replace ids with the ones returned):
+Open http://localhost:8000/docs, or use curl. The ids below are the ones the first run returns.
 
-    curl -X POST localhost:8000/customers -H "Content-Type: application/json" -d '{...}'
+    # 1. Register a customer (the response has customer_id and wallet_id) and top up the wallet
+    curl -X POST localhost:8000/customers -H "Content-Type: application/json" \
+      -d '{"name": "Sara", "phone": "01000000001", "password": "secret1"}'
+    curl -X POST localhost:8000/wallets/1/top-ups -H "Content-Type: application/json" \
+      -d '{"method": "CARD", "amount": "500.00"}'
+
+    # 2. See the billers and their services (note the service_id of ElectroCo / Electricity)
     curl localhost:8000/billers
-    curl localhost:8000/wallets/1/balance
 
-See `/docs` for the exact request bodies of every endpoint.
+    # 3. Bill inquiry: amount, fee and total (350.00 + 2.50 = 352.50)
+    curl -X POST localhost:8000/bills/inquiry -H "Content-Type: application/json" \
+      -d '{"service_id": 1, "account_ref": "MTR-1"}'
+
+    # 4. Pay. The same Idempotency-Key sent twice charges only once.
+    curl -X POST localhost:8000/payments -H "Content-Type: application/json" \
+      -H "Idempotency-Key: demo-1" \
+      -d '{"customer_id": 1, "service_id": 1, "account_ref": "MTR-1", "bill_amount": "350.00"}'
+
+    # 5. Check the balance and the payment history (use the reference from step 4)
+    curl localhost:8000/wallets/1/balance
+    curl localhost:8000/payments/PL-XXXXXXXXXXXX
+
+Support can block an account with `POST /customers/{id}/block` (and `/unblock`); the body has `actor_id`
+(an existing account) and `reason`. The SMS and push message are sent by the notifications worker;
+see `GET /notifications/payment/{payment_id}`.
 
 ### Make a biller fail on purpose
 
@@ -88,8 +110,8 @@ Each mock has a control endpoint:
     # ElectroCo answers after 12 seconds, so the payment becomes Unknown
     curl -X POST localhost:9001/_control -H "Content-Type: application/json" -d '{"delay_seconds": 12}'
 
-    # AquaCo refuses the payment
-    curl -X POST localhost:9002/_control -H "Content-Type: application/json" -d '{"refuse": true}'
+    # AquaCo refuses the payment: the hold is released and the customer gets an SMS with the reason
+    curl -X POST localhost:9002/_control -H "Content-Type: application/json" -d '{"error_code": "AQ-103"}'
 
 ## Configuration
 
@@ -150,6 +172,7 @@ Rollback by hand and the deployment comparison: `docs/deployment.md`.
       patterns/              design pattern notes
       change-request-electroco-v2.md
       deployment.md
+      quality-analysis.md   performance, availability, modifiability
       prompt-log.md          every AI prompt and our verdict
 
 ## Working rules
