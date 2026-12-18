@@ -76,6 +76,21 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  payments-worker:
+    build: .
+    image: paylink-app
+    command: ["python", "-m", "workers.payments_worker"]
+    environment:
+      DATABASE_URL: postgresql://paylink:${POSTGRES_PASSWORD:-paylink_dev}@db:5432/paylink
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      <<: *biller-env
+    depends_on:
+      app:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
   reconciliation-worker:
     build: .
     image: paylink-app

@@ -111,7 +111,7 @@ def test_unknown_report_is_a_404(client):
     assert client.get("/reconciliation/reports/99999999").status_code == 404
 
 
-def test_without_payment_processing_the_endpoints_say_not_connected(db):
+def test_the_run_reads_payments_through_payment_processing(db):
     app.dependency_overrides[get_db] = lambda: db
     try:
         test_client = TestClient(app)
@@ -127,4 +127,5 @@ def test_without_payment_processing_the_endpoints_say_not_connected(db):
     finally:
         app.dependency_overrides.clear()
 
-    assert response.status_code == 501
+    assert response.status_code == 201
+    assert "report_id" in response.json()

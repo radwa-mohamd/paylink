@@ -12,5 +12,5 @@ COPY alembic.ini .
 COPY alembic ./alembic
 
 EXPOSE 8000
-# Create or update the tables first, then start the API.
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# Create or update the tables, load the biller catalog (safe to run twice), then start the API.
+CMD ["sh", "-c", "alembic upgrade head && python -m app.catalog.seed && uvicorn app.main:app --host 0.0.0.0 --port 8000"]

@@ -24,7 +24,7 @@ API accepts requests.
 ## Deployment comparison: local, virtual machine, managed containers
 
 We compare what we run today (the whole stack with `docker compose` on a team laptop or a runner) with two
-cloud options. The stack has 8 containers: the app, two workers, PostgreSQL, RabbitMQ and three mock billers.
+cloud options. The stack has 9 containers: the app, three workers, PostgreSQL, RabbitMQ and three mock billers.
 In a real launch the mock billers would disappear and the real billers would be called over the internet.
 
 | | A. Local (`docker compose` on a laptop, self-hosted runner) | B. Cloud virtual machine (compose over SSH) | C. Managed container service (app and workers as containers, managed PostgreSQL and broker) |

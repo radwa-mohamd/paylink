@@ -1,8 +1,8 @@
 """FastAPI dependencies for Biller Integration and Reconciliation.
 
 What a biller said goes out as a `biller.outcome` event (see app/billers/events.py).
-Reading payments needs Payment Processing: until it provides `PaymentQueryPort`, the
-reconciliation run answers 501. Tests replace both ports with fakes.
+Reconciliation reads payments through `PaymentQueryPortAdapter` of Payment Processing.
+Tests replace both ports with fakes.
 """
 import os
 from functools import lru_cache
@@ -21,8 +21,11 @@ def get_outcome_port() -> PaymentOutcomePort:
     return BrokerOutcomePort()
 
 
-def get_payment_query_port() -> PaymentQueryPort:
-    raise HTTPException(501, "Payment Processing is not connected yet")
+def get_payment_query_port(db=Depends(get_db)) -> PaymentQueryPort:
+    """Reconciliation reads PayLink's payments through Payment Processing."""
+    from app.payments.service import PaymentQueryPortAdapter  # local import: no import cycle
+
+    return PaymentQueryPortAdapter(db)
 
 
 def get_callback_secret() -> str:

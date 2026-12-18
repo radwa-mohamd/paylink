@@ -2,7 +2,7 @@
 
 ## What I built
 
-- Notifications module: table `notifications` (its own migration `0002_notifications.py`),
+- Notifications module: table `notifications` (its own migration `0004_notifications.py`),
   `NotificationService` (create, deliver, retry), mock SMS and push providers, and 2 REST endpoints
   (`GET /notifications/{id}`, `GET /notifications/payment/{payment_id}`).
 - Events: `payment.completed` (SMS and push), `payment.failed` (SMS with the reason) and

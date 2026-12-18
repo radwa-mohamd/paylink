@@ -1,6 +1,6 @@
 # ADR: Biller Integration reports what a biller said through a port and an event
 
-- **Status:** proposed (needs the Payment Processing owner to agree)
+- **Status:** accepted
 - **Owner:** Biller Integration module
 
 ## Context
@@ -43,5 +43,6 @@ Biller Integration and Reconciliation. Nobody else reads them. Reconciliation re
   retries a callback that got an error will call again (the brief does not say whether TopUpNet does). The event is published before the database commit, so a failed commit can cause a duplicate
   event, never a lost one.
 - Events can arrive in any order across payments. For one payment there is one definite answer.
-- **Open:** the consumer of `payments.biller-outcomes` is not built yet. Until it exists, the events wait in
-  the durable queue and a callback or a reconciliation does not change the payment.
+- The consumer of `payments.biller-outcomes` is `workers/payments_worker.py` (container `payments-worker`). It applies
+  the answer with `PaymentService.apply_biller_outcome`, commits, and then publishes `payment.completed` or
+  `payment.failed` for Notifications. An event it cannot handle is rejected without requeue.
